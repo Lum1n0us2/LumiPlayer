@@ -1,0 +1,52 @@
+name: Signed APK prerelease
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build APK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          ./gradlew --no-daemon :app:assembleRelease
+      - name: Sign and verify
+        env:
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keyfile="$(mktemp)"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keyfile"
+          unset KEYSTORE_BASE64
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          apk="LumiPlayer-$GITHUB_REF_NAME.apk"
+          apksigner sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          apksigner verify --verbose "$apk"
+          aapt dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "versionName='${GITHUB_REF_NAME#v}'" "$RUNNER_TEMP/badging.txt"
+          sha256sum "$apk" > "$apk.sha256"
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="LumiPlayer-$GITHUB_REF_NAME.apk"
+          gh release create "$GITHUB_REF_NAME" "$apk" "$apk.sha256" \
+            --verify-tag --prerelease --title "LumiPlayer $GITHUB_REF_NAME" \
+            --notes-file RELEASE.md
