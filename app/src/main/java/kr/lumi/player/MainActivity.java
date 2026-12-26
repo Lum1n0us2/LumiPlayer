@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
 import android.graphics.Color;
 import android.media.MediaPlayer;
 import android.net.Uri;
@@ -12,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -50,7 +52,19 @@ public final class MainActivity extends Activity {
     private VideoView video;
     private MediaPlayer media;
     private boolean ready, active, dark, fullscreen, ended;
-    private int generation;
+    private volatile int generation;
+    private boolean watching, dirty, picking, requesting, includeRates;
+    private final Runnable refreshChanges=()->{
+        if(active && ready && !picking && !requesting && video==null)scan(null);
+    };
+    private final ContentObserver changes=new ContentObserver(ui) {
+        @Override public void onChange(boolean selfChange) {
+            dirty=true;
+            ui.removeCallbacks(refreshChanges);
+            ui.postDelayed(refreshChanges,800);
+        }
+    };
+    private boolean scannedOnResume;
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle state) {
@@ -98,10 +112,15 @@ public final class MainActivity extends Activity {
         }
         dark=false;
         systemBars();
-        basic=new BasicLibrary(this,library,worker,this::pickFile,this::requestAccess,id->startVideo(id,0));
+        basic=new BasicLibrary(this,library,worker,()->scan(null),this::pickFile,this::requestAccess,
+                id->startVideo(id,0),enabled->{
+                    includeRates=enabled;
+                    if(enabled)scan(null);
+                });
+        includeRates=basic.needsRates();
         root.addView(basic);
         ready=true;
-        if(active)scan(null);
+        if(active)loadLibrary();
     }
 
     private final class LocalAssets extends WebViewClient {
@@ -121,7 +140,7 @@ public final class MainActivity extends Activity {
                         byte[] data=library.thumbnail(path.substring(6),"1".equals(u.getQueryParameter("large")));
                         if(data!=null) return new WebResourceResponse("image/jpeg",null,new ByteArrayInputStream(data));
                     }
-                    if(path.matches("index\\.html|mark\\.svg|style\\.css|(library|icons|player)\\.js")) {
+                    if(path.matches("index\\.html|mark\\.svg|style\\.css|(library|icons|player|view-options)\\.js")) {
                         String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?
                                 "text/css":path.endsWith(".svg")?"image/svg+xml":"text/html";
                         return new WebResourceResponse(type,"utf-8",getAssets().open(path));
@@ -141,34 +160,55 @@ public final class MainActivity extends Activity {
     private boolean hasLimitedAccess() {
         return Build.VERSION.SDK_INT>=34 && allowed(LIMITED);
     }
+    private void loadLibrary() {
+        if(!active || !ready || requesting || picking || video!=null)return;
+        if(!allowed(READ) && !hasLimitedAccess() && !getPreferences(0).getBoolean("asked",false)) {
+            requestAccess();
+            return;
+        }
+        if(!scannedOnResume)scan(null);
+    }
+
     private void requestAccess() {
+        if(requesting)return;
         if(allowed(READ) || (getPreferences(0).getBoolean("asked",false)
                 && !hasLimitedAccess() && !shouldShowRequestPermissionRationale(READ))) {
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
         } else {
+            requesting=true;
             getPreferences(0).edit().putBoolean("asked",true).apply();
             requestPermissions(Build.VERSION.SDK_INT>=34?new String[]{READ,LIMITED}:new String[]{READ},ACCESS);
         }
     }
     private void scan(Uri picked) {
+        scannedOnResume=true;
+        dirty=false;
+        ui.removeCallbacks(refreshChanges);
+        if(!watching && (allowed(READ)||hasLimitedAccess())) {
+            try {
+                getContentResolver().registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,true,changes);
+                watching=true;
+            } catch(SecurityException ignored) {
+                // A settings change can revoke permission between the check and registration.
+            }
+        }
         final int revision=++generation;
+        final boolean rates=includeRates;
         final String access=allowed(READ)?"full":hasLimitedAccess()?"limited":"denied";
         worker.execute(()->{
             try {
+                if(revision!=generation && picked==null)return;
                 JSONArray rows=library.scan(!access.equals("denied"),picked);
                 String id=library.getSelectedId();
-                ui.post(()->{
-                    if(revision!=generation || isDestroyed() || basic==null)return;
-                    basic.show(rows,access);
-                    if(picked!=null) {
-                        if(id==null)failure(); else startVideo(id,0);
-                    }
+                if(revision!=generation || isDestroyed())return;
+                if(rates && library.hasMissingRates(rows)) {
+                    publishRows(rows,access,revision,null);
+                    rows=library.withFrameRates(rows,()->generation!=revision || Thread.currentThread().isInterrupted());
+                }
+                publishRows(rows,access,revision,picked!=null?id:null);
+                if(picked!=null && id==null)ui.post(()->{
+                    if(revision==generation && !isDestroyed())failure();
                 });
-                String code="libraryLoaded("+rows+",'"+access+"')";
-                if(picked!=null) code+=id==null?";toast('파일을 열 수 없습니다')":
-                        ";navigate(0);playVideo(byId("+JSONObject.quote(id)+"))";
-                String result=code;
-                ui.post(()->{if(revision==generation)js(result);});
             } catch(Exception error) {
                 ui.post(()->{
                     if(revision!=generation || isDestroyed())return;
@@ -178,7 +218,22 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    private boolean picking;
+
+    private void publishRows(JSONArray rows,String access,int revision,String playId) {
+        if(revision!=generation || isDestroyed())return;
+        String data=rows.toString();
+        ui.post(()->{
+            if(revision!=generation || isDestroyed())return;
+            if(basic!=null) {
+                basic.show(rows,access);
+                if(playId!=null)startVideo(playId,0);
+            } else {
+                String code="libraryLoaded("+data+",'"+access+"')";
+                if(playId!=null)code+=";navigate(0);playVideo(byId("+JSONObject.quote(playId)+"))";
+                js(code);
+            }
+        });
+    }
     private void pickFile() {
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*")
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -198,11 +253,24 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(request,permissions,results);
-        if(request==ACCESS)scan(null);
+        if(request==ACCESS) {
+            requesting=false;
+            if(ready)scan(null);
+        }
     }
 
     private final class Bridge {
-        @JavascriptInterface public void refresh(){ui.post(()->{ready=true;scan(null);});}
+        @JavascriptInterface public void initialize(boolean rates) {
+            ui.post(()->{includeRates=rates;ready=true;loadLibrary();});
+        }
+        @JavascriptInterface public void refresh(){ui.post(()->scan(null));}
+        @JavascriptInterface public void frameRates(boolean enabled) {
+            ui.post(()->{
+                boolean changed=includeRates!=enabled;
+                includeRates=enabled;
+                if(changed && enabled) scan(null);
+            });
+        }
         @JavascriptInterface public void pick(){ui.post(MainActivity.this::pickFile);}
         @JavascriptInterface public void grant(){ui.post(MainActivity.this::requestAccess);}
         @JavascriptInterface public void theme(boolean value){ui.post(()->{dark=value;systemBars();});}
@@ -252,6 +320,7 @@ public final class MainActivity extends Activity {
             if(active) surface.start();
             if(basic==null)clock.run();
             else {
+                basic.markPlayed(id,false);
                 if(active)controller.show();
                 surface.requestFocus();
             }
@@ -259,6 +328,7 @@ public final class MainActivity extends Activity {
         surface.setOnCompletionListener(mp->{
             if(surface!=video)return;
             ended=true;
+            if(basic!=null)basic.markPlayed(id,true);
             sync();
         });
         surface.setOnErrorListener((mp,what,extra)->{
@@ -292,6 +362,7 @@ public final class MainActivity extends Activity {
             root.removeView(video);
             video=null;media=null;fullscreen=false;
             if(basic!=null)basic.setVisibility(View.VISIBLE);
+            if(dirty && active)ui.post(refreshChanges);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             systemBars();
             return;
@@ -326,13 +397,13 @@ public final class MainActivity extends Activity {
         else finish();
     }
     @Override protected void onPause(){
-        active=false;
+        active=false;scannedOnResume=false;
         if(video!=null && video.isPlaying()) command("pause",0);
         super.onPause();
     }
     @Override protected void onResume(){
         super.onResume();active=true;systemBars();
-        if(ready&&!picking && video==null)scan(null);
+        loadLibrary();
         picking=false;
     }
     @Override protected void onStop(){
@@ -346,6 +417,8 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy(){
         command("stop",0);
+        generation++;
+        if(watching)getContentResolver().unregisterContentObserver(changes);
         worker.shutdownNow();
         ui.removeCallbacksAndMessages(null);
         if(browser!=null){root.removeView(browser);browser.destroy();}

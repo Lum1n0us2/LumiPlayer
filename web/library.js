@@ -5,7 +5,6 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g,c => '&#'+c.charCod
 const icon = (name,size=22,solid=false) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${solid?'currentColor':'none'}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
 const button = (action,label,symbol,cls='',extra='') => `<button data-action="${action}" class="${cls}" aria-label="${label}" title="${label}" ${extra}>${icon(symbol,21)}</button>`;
 const tabs = [['동영상','SquarePlay'], ['폴더','Folder'], ['즐겨찾기','Heart']];
-const sorts = ['최신순','이름순','크기순','재생 시간순'];
 const themeNames = ['시스템 설정','라이트','다크'];
 const pad = n => String(n).padStart(2,'0');
 function time(sec) {
@@ -27,6 +26,7 @@ const byId = id => videos.find(v=>v.id===id);
 const prefs = JSON.parse(localStorage.getItem('preferences')||'{}');
 const state = JSON.parse(localStorage.getItem('video-state')||'{}');
 let videos=[], tab=0, folder=null, hero=0, sort=prefs.sort||0, list=!!prefs.list;
+let ascending=prefs.ascending??(sort===1), display={...defaults,...prefs.display};
 let permission='loading', menuVideo, lastFocus, toastTimer;
 function save(v) {
   const {favorite,position,seen}=v;
@@ -71,11 +71,11 @@ function renderHero() {
 function card(v) {
   return `<article data-id="${v.id}" class="card">
     <button data-action="play" class="entry">
-      <div class="thumb">${icon('Film',32)}<img alt="" loading="lazy" src="${escapeHtml(v.thumb)}">
-        ${v.duration?`<time>${time(v.duration)}</time>`:''}
+      ${display.thumb?`<div class="thumb">${icon('Film',32)}<img alt="" loading="lazy" src="${escapeHtml(v.thumb)}">
+        ${display.length && display.overlay && v.duration?`<time>${time(v.duration)}</time>`:''}
         ${ratio(v)>0?`<i style="width:${ratio(v)}%"></i>`:''}
-      </div>
-      <div class="details"><strong>${title(v)}</strong><small>${[date(v.modified),size(v.size)].filter(Boolean).join('<em>·</em>')}</small></div>
+      </div>`:''}
+      <div class="details"><strong>${display.extension?escapeHtml(v.name):title(v)}</strong><small>${metadata(v)}</small></div>
     </button>
     ${button('more','더보기','EllipsisVertical','more')}
   </article>`;
@@ -87,39 +87,40 @@ function render() {
   $('nav').innerHTML=tabs.map(([name,symbol],i)=>`<button data-action="tab" data-i="${i}" aria-pressed="${tab===i}">${icon(symbol,20)}${name}</button>`).join('');
   renderHero();
   const query=$('#search').value.toLocaleLowerCase().trim();
-  const groups=tab===1 && folder===null && !query;
-  const items=videos.filter(v=>(!folder || v.folder===folder) && (tab!==2 || v.favorite) && v.name.toLocaleLowerCase().includes(query));
-  items.sort([(a,b)=>b.modified-a.modified,(a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}),(a,b)=>b.size-a.size,(a,b)=>b.duration-a.duration][sort]);
-  const folders=new Map();
-  if(groups) for(const v of items) {
-    if(!folders.has(v.folder)) folders.set(v.folder,[]);
-    folders.get(v.folder).push(v);
-  }
-  const label=query?'검색 결과':folder?escapeHtml(folder):['모든 동영상','폴더','즐겨찾기'][tab];
+  const items=videos.filter(v=>(!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
+    && (tab!==2 || v.favorite) && v.name.toLocaleLowerCase().includes(query)).sort(compare);
+  const {groups,files}=browse(items);
+  const label=query?'검색 결과':folder?escapeHtml(pathName(folder)):['모든 동영상','폴더','즐겨찾기'][tab];
   $('#heading').innerHTML=`${folder?button('back','폴더 목록','ArrowLeft'):''}<h2>${label}</h2>
-  <b>${groups?folders.size:items.length}</b>
+  <b>${groups.length+files.length}</b>
   <div class="tools">
-    <button data-action="sort">${sorts[sort]}${icon('ChevronDown',16)}</button>
+    <button data-action="sort" aria-label="보기 및 정렬" aria-haspopup="dialog">${icon('SlidersHorizontal',18)}${sorts[sort][0]}${icon(ascending?'ArrowUp':'ArrowDown',15)}</button>
     <span class="divider"></span>
     ${button('grid','격자 보기','LayoutGrid',list?'':'chosen')}
     ${button('list','목록 보기','List',list?'chosen':'')}
   </div>`;
   const box=$('#items');
-  box.className=list?'list':'grid';
+  box.className=(list?'list':'grid')+(display.thumb?'':' compact');
   if(items.length) {
-    box.innerHTML=groups?[...folders].map(([key,files])=>`<button class="entry folder" data-action="folder" data-folder="${escapeHtml(key)}"><div class="thumb"><img loading="lazy" alt="" src="${escapeHtml(files[0].thumb)}"></div><div class="details"><strong>${icon('Folder',18,true)}${escapeHtml(key)}</strong><small>동영상 ${files.length}개</small></div></button>`).join(''):items.map(card).join('');
+    box.innerHTML=groups.map(folderCard).join('')+files.map(card).join('');
   } else if(permission==='loading') box.innerHTML='<div class="loading"></div>'.repeat(4);
   else if(query) box.innerHTML=empty('Search','검색 결과가 없습니다','close-search','검색 닫기');
   else if(tab===2) box.innerHTML=empty('Heart','즐겨찾는 동영상이 없습니다');
   else if(permission==='denied') box.innerHTML=empty('FileVideo','동영상을 보려면 접근을 허용해 주세요','grant','동영상 접근 허용');
   else if(permission==='error') box.innerHTML=empty('RefreshCw','동영상을 불러올 수 없습니다','refresh','다시 시도');
-  else box.innerHTML=empty('FolderOpen','동영상이 없습니다','open','파일 열기');
-  if(permission==='limited' && !tab && !query) box.insertAdjacentHTML('beforeend','<button class="permit" data-action="grant">접근할 동영상 추가</button>');
+  else box.innerHTML=android?empty('FolderOpen','동영상이 없습니다','refresh','새로고침'):empty('FolderOpen','동영상이 없습니다','open','파일 열기');
+  if(!tab && !query && (permission==='limited' || (permission==='denied' && items.length))) {
+    const label=permission==='limited'?'선택한 동영상만 표시 중':'전체 동영상 접근이 꺼져 있습니다';
+    box.insertAdjacentHTML('afterbegin',`<div class="accessNote">${label}<button data-action="grant">권한 변경</button></div>`);
+  }
 }
 function libraryLoaded(data,access) {
   permission=access;
-  videos=data.map(v=>Object.assign(v,state[v.id]));
-  if(folder&&!videos.some(v=>v.folder===folder)) folder=null;
+  videos=data.map(v=>{
+    v.path=v.path||v.folder+'/';
+    return Object.assign(v,state[v.id]);
+  });
+  if(folder&&!videos.some(v=>prefs.flat?v.path===folder:v.path.startsWith(folder))) folder=null;
   render();
 }
 function hidePanel() {
@@ -130,7 +131,9 @@ function panel(content,anchor) {
   const modal=$('#panel'), shade=$('#shade');
   if(shade.hidden) lastFocus=document.activeElement;
   shade.hidden=false;
+  modal.removeAttribute('aria-label');
   modal.innerHTML=content;
+  modal.scrollTop=0;
   modal.style.cssText='';
   shade.className=anchor?'menu':'';
   if(anchor){
@@ -145,8 +148,8 @@ function dialog(title,body) {
 }
 function settings() {
   dialog('설정',`<h4>화면 모드</h4><div class="themes">${themeNames.map((theme,i)=>`<button data-action="theme" data-i="${i}" aria-pressed="${i===(prefs.theme||0)}">${icon(['Monitor','Sun','Moon'][i])}${theme}</button>`).join('')}</div>
-    ${android?'<button data-action="refresh">동영상 새로고침</button><button data-action="grant">동영상 접근 권한 관리</button>':''}
-    <button data-action="clear">이어보기 기록 지우기</button><small>LumiPlayer · 0.0.2</small>`);
+    ${android?'<button data-action="open">동영상 파일 직접 열기</button><button data-action="grant">동영상 접근 권한 관리</button>':''}
+    <button data-action="clear">이어보기 기록 지우기</button><small>LumiPlayer · 0.0.3</small>`);
 }
 function toggleFavorite(v) {
   v.favorite=!v.favorite; save(v); render();
@@ -161,7 +164,7 @@ function back() {
   if(!$('#shade').hidden) hidePanel();
   else if(current) exitPlayer();
   else if(!$('#searchBox').hidden) closeSearch();
-  else if(folder) navigate(1);
+  else if(folder) {folder=prefs.flat?null:parentPath(folder);render();window.scrollTo(0,0);}
   else if(tab) navigate(0);
   else if(android) android.finishApp();
 }
@@ -189,14 +192,14 @@ document.addEventListener('click',e=>{
     case 'prev': case 'next': hero+=a==='prev'?-1:1; return renderHero();
     case 'play': return playVideo(v);
     case 'grid': case 'list': prefs.list=list=a==='list'; break;
-    case 'sort': return panel(sorts.map((s,j)=>`<button data-action="sortBy" data-i="${j}">${s}${sort===j?icon('Check',18):''}</button>`).join(''),b);
-    case 'sortBy': prefs.sort=sort=i; break;
+    case 'sort': return optionsPanel();
+    case 'apply': applyOptions();break;
     case 'settings': return settings();
     case 'theme': prefs.theme=i; applyTheme(); settings(); break;
     case 'clear': return dialog('이어보기 기록을 지울까요?',`<p>동영상 파일과 즐겨찾기는 유지됩니다.</p><div class="confirm"><button data-action="close">취소</button><button class="primary" data-action="confirm">기록 지우기</button></div>`);
     case 'confirm':
-      Object.values(state).forEach(s=>s.position=0);
-      videos.forEach(v=>{v.position=0;save(v)});
+      Object.values(state).forEach(s=>{s.position=0;s.seen=0});
+      videos.forEach(v=>{v.position=0;v.seen=0;state[v.id]={favorite:v.favorite,position:0,seen:0}});
       localStorage.setItem('video-state',JSON.stringify(state)); hero=0;break;
     case 'more':
       menuVideo=v;
@@ -204,7 +207,7 @@ document.addEventListener('click',e=>{
     case 'favorite': return toggleFavorite(menuVideo);
     case 'info': {
       const f=menuVideo;
-      return dialog('파일 정보',`<p>${escapeHtml(f.name)}</p><dl>${[['폴더',escapeHtml(f.folder)],['크기',size(f.size)],['재생 시간',time(f.duration)],['수정 날짜',date(f.modified)]].map(([k,d])=>`<dt>${k}</dt><dd>${d||'—'}</dd>`).join('')}</dl>`);
+      return dialog('파일 정보',`<p>${escapeHtml(f.name)}</p><dl>${[['경로',escapeHtml(f.path)],['해상도',resolution(f)],['프레임률',frameRate(f)],['크기',size(f.size)],['재생 시간',time(f.duration)],['수정 날짜',date(f.modified)]].map(([k,d])=>`<dt>${k}</dt><dd>${d||'—'}</dd>`).join('')}</dl>`);
     }
     default: if(current) playerAction(a); return;
   }

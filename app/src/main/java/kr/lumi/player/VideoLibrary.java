@@ -7,6 +7,8 @@ import android.content.UriPermission;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
@@ -21,11 +23,12 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.File;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** Only exposes stable opaque identifiers to the UI, never paths or arbitrary content URIs. */
+/** Only exposes stable opaque identifiers to the UI, never raw content URIs. */
 final class VideoLibrary {
     private final Context context;
     private final ContentResolver resolver;
@@ -33,6 +36,7 @@ final class VideoLibrary {
     private final LruCache<String,byte[]> cache = new LruCache<String,byte[]>(8*1024*1024) {
         @Override protected int sizeOf(String key, byte[] data) { return data.length; }
     };
+    private final LruCache<String,Integer> rates = new LruCache<>(4096);
     private Uri selected;
     private String selectedId;
 
@@ -49,16 +53,35 @@ final class VideoLibrary {
         Map<String,Uri> next = new LinkedHashMap<>();
         JSONArray rows = new JSONArray();
         if (canQuery) {
+            boolean scoped=Build.VERSION.SDK_INT>=29;
             String[] columns = { Media._ID, Media.DISPLAY_NAME, Media.BUCKET_DISPLAY_NAME,
-                    Media.SIZE, Media.DURATION, Media.DATE_MODIFIED };
+                    Media.SIZE, Media.DURATION, Media.DATE_MODIFIED, Media.WIDTH, Media.HEIGHT,
+                    Media.MIME_TYPE, scoped?Media.RELATIVE_PATH:Media.DATA,
+                    scoped?Media.VOLUME_NAME:Media.BUCKET_ID };
+            // The external collection includes removable storage and respects selected-only access.
             Uri collection = Media.EXTERNAL_CONTENT_URI;
             try (Cursor cursor = resolver.query(collection, columns, null, null, Media.DATE_MODIFIED+" DESC")) {
                 while (cursor != null && cursor.moveToNext()) {
-                    Uri uri = ContentUris.withAppendedId(collection, cursor.getLong(0));
+                    String volume = scoped ? cursor.getString(10) : null;
+                    Uri base = volume==null ? collection : Media.getContentUri(volume);
+                    Uri uri = ContentUris.withAppendedId(base, cursor.getLong(0));
                     String id = "m" + cursor.getLong(0) + "_" + cursor.getLong(3);
-                    next.put(id, uri);
-                    rows.put(row(id, cursor.getString(1), cursor.getString(2), cursor.getLong(3),
-                            cursor.getLong(4), cursor.getLong(5)*1000L));
+                    String path = cursor.getString(9);
+                    String bucket = cursor.getString(2);
+                    if(!scoped && path!=null) {
+                        path=new File(path).getParent();
+                        if(path!=null)path=path.replaceFirst("^/storage/emulated/[0-9]+/","")
+                                .replaceFirst("^/storage/","")+"/";
+                    }
+                    if(path==null || path.isEmpty())path=bucket==null?"기타/":bucket+"/";
+                    if(volume!=null && !MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume))
+                        path="외장 저장소 ("+volume+")/"+path;
+                    JSONObject item=row(id,cursor.getString(1),bucket,cursor.getLong(3),
+                            cursor.getLong(4),cursor.getLong(5)*1000L);
+                    item.put("path",path).put("width",cursor.getInt(6)).put("height",cursor.getInt(7))
+                            .put("mime",cursor.getString(8));
+                    next.put(id,uri);
+                    rows.put(item);
                 }
             }
         }
@@ -69,6 +92,56 @@ final class VideoLibrary {
         selectedId = selected == null ? null : addDocument(next, rows, selected);
         sources = next;
         return rows;
+    }
+
+    private static String rateKey(JSONObject v) {
+        return v.optString("id")+"_"+v.optLong("modified");
+    }
+
+    boolean hasMissingRates(JSONArray rows) throws JSONException {
+        boolean missing=false;
+        for(int i=0;i<rows.length();i++) {
+            JSONObject v=rows.getJSONObject(i);
+            Integer fps=rates.get(rateKey(v));
+            if(fps==null)missing=true;
+            else v.put("fps",fps);
+        }
+        return missing;
+    }
+
+    // Keep the initial list available while track metadata is read on the worker.
+    JSONArray withFrameRates(JSONArray items,java.util.function.BooleanSupplier cancelled) throws JSONException {
+        JSONArray enriched=new JSONArray();
+        for(int i=0;i<items.length() && !cancelled.getAsBoolean();i++) {
+            JSONObject v=items.getJSONObject(i);
+            if(!v.has("fps")) {
+                int fps=readFrameRate(find(v.getString("id")));
+                rates.put(rateKey(v),fps);
+                // The original objects may still be in use by the native adapter.
+                v=new JSONObject(v.toString()).put("fps",fps);
+            }
+            enriched.put(v);
+        }
+        return enriched;
+    }
+
+    // Read the encoded video track on demand. Capture speed can differ from playback speed.
+    private int readFrameRate(Uri uri) {
+        MediaExtractor tracks=new MediaExtractor();
+        try {
+            tracks.setDataSource(context,uri,null);
+            for(int i=0;i<tracks.getTrackCount();i++) {
+                MediaFormat format=tracks.getTrackFormat(i);
+                String type=format.getString(MediaFormat.KEY_MIME);
+                if(type!=null && type.startsWith("video/") && format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    try {return format.getInteger(MediaFormat.KEY_FRAME_RATE);}
+                    catch(ClassCastException e) {return Math.round(format.getFloat(MediaFormat.KEY_FRAME_RATE));}
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Some providers only support streaming.
+        } finally { tracks.release(); }
+        return 0;
     }
 
     private static JSONObject row(String id, String name, String folder, long size, long duration,
@@ -104,7 +177,7 @@ final class VideoLibrary {
                     duration = Long.parseLong(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
                 } catch (RuntimeException ignored) { /* Updated when playback starts. */ }
                 finally { release(metadata); }
-                rows.put(row(id,c.getString(0),"불러온 파일",c.getLong(1),duration,0));
+                rows.put(row(id,c.getString(0),"불러온 파일",c.getLong(1),duration,0).put("mime",type));
                 next.put(id,uri);
                 return id;
             }

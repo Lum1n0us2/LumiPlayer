@@ -129,7 +129,7 @@ async function importFile(f) {
     const c=document.createElement('canvas');
     c.width=Math.min(1280,probe.videoWidth);c.height=c.width*probe.videoHeight/probe.videoWidth;
     c.getContext('2d').drawImage(probe,0,0,c.width,c.height);
-    const item={id,src,thumb:c.toDataURL('image/jpeg',.86),name:f.name,duration:probe.duration,size:f.size,modified:f.lastModified,folder:'불러온 파일',...state[id]};
+    const item={id,src,thumb:c.toDataURL('image/jpeg',.86),name:f.name,duration:probe.duration,size:f.size,modified:f.lastModified,width:probe.videoWidth,height:probe.videoHeight,mime:f.type,folder:'불러온 파일',path:'불러온 파일/',...state[id]};
     videos.unshift(item);
     return item;
   }catch{URL.revokeObjectURL(src);toast('재생 가능한 동영상을 선택해 주세요')}
@@ -143,7 +143,12 @@ $('#file').onchange=async e=>{
 };
 render();
 if(android){
-  document.body.classList.add('native');video.hidden=true;android.refresh();
+  document.body.classList.add('native');video.hidden=true;
+  const refresh=$('.actions [data-action=open]');
+  refresh.dataset.action='refresh';
+  refresh.ariaLabel='동영상 새로고침';
+  refresh.innerHTML=icon('RefreshCw',19)+'<span>새로고침</span>';
+  android.initialize(needsRates());
 } else {
   fetch('demo/library.json').then(r=>r.ok?r.json():[]).catch(()=>[]).then(data=>libraryLoaded([...videos,...data],'browser'));
 }

@@ -196,3 +196,66 @@ h1{font-size:23px}
 .details small{font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* Library details and display preferences */
+.tools [data-action=sort]{gap:5px}
+.tools [data-action=sort] svg:first-child{margin-right:2px;width:17px}
+.tools [data-action=sort] svg:last-child{width:15px}
+.accessNote{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:6px;background:var(--accent);padding:4px 14px;font-size:14px}
+.accessNote button{color:var(--tint);font-weight:600}
+.card .details small{display:flex;flex-wrap:wrap;white-space:normal;gap:2px 0}
+.card .details small:empty{display:none}
+.details small span{overflow-wrap:anywhere}
+.details small span+span:before{content:'·';margin:0 6px}
+.grid .card .more{bottom:auto;top:0;margin-top:calc(56.25% + 4px)}
+.grid.compact .more{margin-top:5px}
+.compact .entry{border:1px solid var(--border);padding:12px 14px}
+.compact .details{margin:0}
+.compact .more{right:0}
+.optionsModal #panel{display:flex;flex-direction:column;overflow:hidden;width:min(490px,94vw);padding:0;border:0}
+.optionsModal .dialogTitle{padding:16px 18px 14px 24px;margin:0;border-bottom:1px solid var(--border)}
+.options{padding:18px 24px 14px;overflow:auto;overscroll-behavior:contain}
+.options h4{margin-bottom:10px}
+.options button{font-size:14px;min-height:42px;border:1px solid transparent;color:var(--muted)}
+.options button[aria-pressed=true]{color:var(--tint);background:var(--accent);border-color:var(--tint);font-weight:600}
+.criteria,.direction,.layoutChoice,.layoutChoice section>div,.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.criteria button{justify-content:flex-start;padding:0 14px;gap:10px;background:var(--hover);color:var(--ink)}
+.direction{margin:14px 0 18px}
+.direction button,.layoutChoice button{border-color:var(--border)}
+.layoutChoice{border-block:1px solid var(--border);padding:18px 0;gap:20px}
+.layoutChoice button{gap:5px}
+.options summary{font-size:15px;display:flex;align-items:center;justify-content:space-between;list-style:none;cursor:pointer;font-weight:600;padding:15px 0 4px}
+.options summary::-webkit-details-marker{display:none}
+.options [open] summary svg{transform:rotate(180deg)}
+.fields{grid-template-columns:repeat(3,minmax(0,1fr));margin:8px 0;gap:0;border-bottom:1px solid var(--border);padding-bottom:8px}
+.options label{display:flex;align-items:center;gap:8px;cursor:pointer;min-height:42px;font-size:14px}
+.options label:has(:disabled){opacity:.48;cursor:default}
+.options input{accent-color:var(--blue);width:17px;height:17px;margin:0}
+.optionFooter{display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--border);padding:14px 22px}
+.optionFooter button{min-width:84px;font-size:15px}
+@media(max-width:767px){
+  .grid .card .more{margin-top:calc(56.25% + 2px)}
+  .grid.compact .more{margin-top:6px}
+  .grid .card .details small{margin-right:-14px}
+  .details small span+span:before{margin:0 4px}
+  .compact .entry{padding:12px 9px}
+  .tools [data-action=sort]{gap:3px}
+  .optionsModal #panel{max-height:92vh;max-height:92dvh}
+  .optionsModal .dialogTitle{padding:10px 10px 10px 18px}
+  .options{padding:14px 18px}
+  .layoutChoice{grid-template-columns:1fr;gap:14px;padding:14px 0}
+  .layoutChoice section{display:flex;align-items:center;justify-content:space-between}
+  .layoutChoice section h4{margin:0}
+  .layoutChoice section>div{width:69%}
+  .options label{font-size:13px;gap:5px}
+  .optionFooter{padding:10px 16px}
+  .optionFooter button{flex:1}
+  .options button{font-size:14px}
+  .criteria button{padding:0 10px}
+}
+@media(max-width:365px){
+  .tools [data-action=sort] svg:first-child{display:none}
+  .options{padding-inline:12px}
+  .options label{font-size:12px}
+  .options input{width:15px;height:15px}
+}

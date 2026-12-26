@@ -1,0 +1,129 @@
+'use strict';
+// Keep indices 0–3 stable for preferences stored by previous versions.
+const sorts = [
+  ['수정일','CalendarDays','오래된 순','최신순',v=>v.modified],
+  ['제목','ArrowDownAZ','가나다순','역순',v=>v.name],
+  ['크기','HardDrive','작은 순','큰 순',v=>v.size],
+  ['길이','Timer','짧은 순','긴 순',v=>v.duration],
+  ['재생일','History','오래된 순','최근 재생순',v=>v.seen],
+  ['재생 상태','CirclePlay','미재생 먼저','완료 먼저',v=>!v.seen?1:v.position>0?2:3],
+  ['해상도','Monitor','낮은 순','높은 순',v=>v.width*v.height],
+  ['경로','Route','가나다순','역순',v=>v.path],
+  ['프레임률','Gauge','낮은 순','높은 순',v=>v.fps],
+  ['파일 형식','FileVideo','가나다순','역순',v=>v.kind||extension(v)||v.mime]
+];
+const fields = {
+  thumb:'썸네일', length:'재생 시간', extension:'확장자', modified:'수정일',
+  size:'파일 크기', seen:'재생일', resolution:'해상도', fps:'프레임률', path:'경로'
+};
+const defaults={thumb:true,length:true,modified:true,size:true,overlay:true};
+const collate=new Intl.Collator('ko',{numeric:true,sensitivity:'base'});
+const extension=v=>v.name.match(/\.([^.]+)$/)?.[1].toUpperCase();
+const resolution=v=>v.width && v.height?`${v.width} × ${v.height}`:'';
+const frameRate=v=>v.fps?`${v.fps} fps`:'';
+const needsRates=()=>sort===8 || !!display.fps;
+const pathName=path=>path.split('/').filter(Boolean).pop();
+function parentPath(path) {
+  const parent=path.split('/').slice(0,-2).join('/');
+  return parent ? parent+'/' : null;
+}
+
+function compare(a,b) {
+  const key=sorts[sort][4], x=key(a), y=key(b);
+  // Keep unavailable data (e.g. never played) last in either direction.
+  if(Boolean(x)!==Boolean(y)) return x?-1:1;
+  const order=!x?0:typeof x==='string'?collate.compare(x,y):x-y;
+  return (ascending?order:-order) || collate.compare(a.name,b.name) || collate.compare(a.path,b.path);
+}
+
+function browse(items) {
+  if(tab!==1 || $('#search').value.trim() || (folder && prefs.flat))
+    return {files:items,groups:[]};
+  const files=[], groups=new Map();
+  const prefix=folder||'';
+  for (const v of items) {
+    if(v.path===prefix) {files.push(v);continue}
+    const key=prefs.flat?v.path:prefix+v.path.slice(prefix.length).split('/')[0]+'/';
+    if(!groups.has(key)) {
+      groups.set(key,{...v,name:pathName(key),path:key,kind:extension(v)||v.mime,cover:v.thumb,count:0,size:0,duration:0});
+    }
+    const g=groups.get(key);
+    g.count++;
+    g.size+=v.size||0;
+    g.duration+=v.duration||0;
+    g.modified=Math.max(g.modified||0,v.modified||0);
+    if((v.seen||0)>(g.seen||0)) {
+      g.seen=v.seen;
+      g.position=v.position;
+    }
+  }
+  return {files,groups:[...groups.values()].sort(compare)};
+}
+function folderCard(group) {
+  const detail=[`동영상 ${group.count}개`,display.size?size(group.size):'',prefs.flat?group.path:''];
+  return `<button class="entry folder" data-action="folder" data-folder="${escapeHtml(group.path)}">
+    ${display.thumb?`<div class="thumb">${icon('Folder',36)}<img loading="lazy" alt="" src="${escapeHtml(group.cover)}"></div>`:''}
+    <div class="details"><strong>${icon('Folder',18,true)}${escapeHtml(group.name)}</strong>
+    <small>${detail.filter(Boolean).map(escapeHtml).join('<em>·</em>')}</small></div></button>`;
+}
+function metadata(v) {
+  const overlay=display.thumb && display.overlay;
+  const parts={modified:date(v.modified),size:size(v.size),length:!overlay && v.duration?time(v.duration):'',
+    resolution:resolution(v),fps:frameRate(v),seen:v.seen?'재생 '+date(v.seen):'미재생',path:v.path};
+  return Object.entries(parts).filter(([k,value])=>display[k] && value)
+    .map(([,text])=>`<span>${escapeHtml(text)}</span>`).join('');
+}
+
+let draft;
+function optionsPanel() {
+  draft={sort,ascending,list,flat:!!prefs.flat,display:{...display}};
+  const pick=(key,value,label,symbol)=>`<button data-choice="${key}" data-value="${value}">${symbol?icon(symbol,18):''}${label}</button>`;
+  const checkbox=(key,label)=>`<label><input type="checkbox" data-field="${key}" ${display[key]?'checked':''}>${label}</label>`;
+  const options=sorts.map(([name,symbol],i)=>pick('sort',i,name,symbol)).join('');
+  panel(`<div class="dialogTitle"><h3>보기 및 정렬</h3>${button('close','닫기','X')}</div>
+    <div class="options">
+      <h4>정렬 기준</h4>
+      <div class="criteria">${options}</div>
+      <div class="direction">${pick('ascending',true,'','ArrowUp')}${pick('ascending',false,'','ArrowDown')}</div>
+      <div class="layoutChoice">
+        <section><h4>배치</h4><div>${pick('list',false,'격자','LayoutGrid')}${pick('list',true,'목록','List')}</div></section>
+        <section><h4>폴더 표시</h4><div>${pick('flat',false,'계층별')}${pick('flat',true,'한눈에')}</div></section>
+      </div>
+      <details><summary>표시 항목 ${icon('ChevronDown',18)}</summary>
+        <div class="fields">${Object.entries(fields).map(([k,v])=>checkbox(k,v)).join('')}</div>
+        ${checkbox('overlay','재생 시간을 썸네일 위에 표시')}
+      </details>
+    </div>
+    <div class="optionFooter"><button data-action="close">취소</button><button class="primary" data-action="apply">적용</button></div>`);
+  const el=$('#panel');
+  $('#shade').className='optionsModal';
+  el.setAttribute('aria-label','보기 및 정렬');
+  const refresh=()=>{
+    for(const b of el.querySelectorAll('[data-choice]')) {
+      const key=b.dataset.choice, value=JSON.parse(b.dataset.value);
+      b.setAttribute('aria-pressed',draft[key]===value);
+      if(key==='ascending')b.innerHTML=icon(value?'ArrowUp':'ArrowDown',17)+sorts[draft.sort][value?2:3];
+    }
+    $('[data-field=overlay]').disabled=!draft.display.thumb || !draft.display.length;
+  };
+  for(const b of el.querySelectorAll('[data-choice]')) b.onclick=()=>{
+    const field=b.dataset.choice, value=JSON.parse(b.dataset.value);
+    if(field==='sort' && draft.sort!==value)draft.ascending=[1,5,7,9].includes(value);
+    draft[field]=value;
+    refresh();
+  };
+  for(const input of el.querySelectorAll('[data-field]'))input.onchange=()=>{
+    draft.display[input.dataset.field]=input.checked;refresh();
+  };
+  refresh();
+}
+function applyOptions() {
+  const oldRates=needsRates();
+  if(draft.flat && !prefs.flat && folder && !videos.some(v=>v.path===folder))folder=null;
+  Object.assign(prefs,draft);
+  ({sort,ascending,list,display}=draft);
+  if(android && oldRates!==needsRates()) {
+    if(needsRates())toast('동영상 프레임률을 확인하고 있습니다');
+    android.frameRates(needsRates());
+  }
+}
