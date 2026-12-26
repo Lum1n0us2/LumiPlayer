@@ -6,8 +6,9 @@
     <application android:label="LumiPlayer" android:theme="@style/AppTheme" android:icon="@drawable/launcher"
         android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/extraction" android:usesCleartextTraffic="false" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

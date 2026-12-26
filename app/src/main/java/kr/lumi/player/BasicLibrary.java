@@ -270,7 +270,7 @@ final class BasicLibrary extends LinearLayout {
             addSetting("테마",null,THEMES[options.getInt("theme",0)]+"  ›",this::chooseTheme);
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 0.0.5 (v5)",null,null);
+            addSetting("버전 기록","LumiPlayer 0.0.6 (v6)",null,null);
         } else {
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
             addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
@@ -382,7 +382,7 @@ final class BasicLibrary extends LinearLayout {
         SharedPreferences.Editor edit=options.edit();
         if(clear) {
             for(String key:options.getAll().keySet())
-                if(key.startsWith("seen:") || key.startsWith("status:"))edit.remove(key);
+                if(key.startsWith("seen:") || key.startsWith("status:") || key.startsWith("position:"))edit.remove(key);
         } else edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia");
         edit.apply();
     }
@@ -392,9 +392,20 @@ final class BasicLibrary extends LinearLayout {
             JSONObject item=all.optJSONObject(i);
             String id=item.optString("id");
             if(id.equals(key) || (key.endsWith("/") && path(item).startsWith(key)))
-                edit.remove("seen:"+id).remove("status:"+id);
+                edit.remove("seen:"+id).remove("status:"+id).remove("position:"+id);
         }
         edit.apply();
+    }
+
+    // Take a snapshot before markPlayed can reorder rows by play date or status.
+    ArrayList<String> playbackOrder(String id) {
+        ArrayList<String> result=new ArrayList<>();
+        for(JSONObject row:rows)if(!row.has("group"))result.add(row.optString("id"));
+        if(!result.contains(id)) {
+            result.clear();
+            result.add(id);
+        }
+        return result;
     }
 
     boolean needsRates() {return sort==8;}

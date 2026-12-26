@@ -1,14 +1,18 @@
 'use strict';
 const player=$('#player'), video=$('video'), controls=$('#controls'), seek=$('#seek');
+const scrubTime=$('#scrubTime');
 let current=null, paused=true, muted=false, speed=1, timer, dragging=false, full=false;
+let playlist=[], index=-1, gesture=null, pendingTap=null, feedbackTimer;
 function reveal() {
   controls.classList.remove('off');
   clearTimeout(timer);
   if(!paused && !dragging) timer=setTimeout(()=>controls.classList.add('off'),3100);
 }
 function syncButtons() {
-  $('#toggle').innerHTML=icon(paused?'Play':'Pause',32,true);
+  $('#toggle').innerHTML=icon(paused?'Play':'Pause',28,true);
   $('#toggle').ariaLabel=paused?'재생':'일시 정지';
+  $('[data-action=previous-video]').disabled=index<=0;
+  $('[data-action=next-video]').disabled=index>=playlist.length-1;
   $('#mute').innerHTML=icon(muted?'VolumeX':'Volume2');
   $('#mute').ariaLabel=muted?'음소거 해제':'음소거';
   $('#speed').textContent=speed+'×';
@@ -21,13 +25,13 @@ function updateClock(seconds) {
   seek.max=current.duration||1;
   seek.value=seconds;
 }
-function tick(position,duration,stopped,ended=false) {
-  if(!current)return;
+function tick(position,duration,stopped,ended=false,id) {
+  if(!current || (id && id!==current.id))return;
   if(duration>0 && isFinite(duration)) current.duration=duration;
   if(!dragging){
     current.position=ended?0:position;
     updateClock(ended?duration:position);
-    if(ended || stopped || Math.floor(position)!==current.lastSave){
+    if(ended || stopped!==paused || Math.floor(position)!==current.lastSave){
       current.lastSave=Math.floor(position);save(current);
     }
   }
@@ -35,39 +39,65 @@ function tick(position,duration,stopped,ended=false) {
 }
 function playVideo(v) {
   if(!v)return;
-  current=v; v.seen=Date.now();
-  paused=true; speed=1; muted=false; full=false; dragging=false;
+  // Freeze the order before play date, progress or favorites can change it.
+  const files=visibleFiles.includes(v)?visibleFiles:videos.filter(listed).sort(compare);
+  playlist=files.map(item=>item.id);
+  if(!playlist.includes(v.id))playlist=[v.id];
+  speed=1;muted=false;full=false;
+  openTrack(playlist.indexOf(v.id));
+}
+function openTrack(next) {
+  const v=byId(playlist[next]);
+  if(!v)return;
+  cancelGesture();
+  if(current)save(current);
+  index=next;current=v;v.seen=Date.now();
+  paused=true;
   document.body.classList.add('playing');
   player.hidden=false;
   $('.top b').textContent=v.name;
-  updateClock(v.position||0); syncButtons(); reveal();
-  if(android) return android.play(v.id,Math.round((v.position||0)*1000));
+  updateClock(v.position||0);syncButtons();reveal();
+  if(android)return android.play(v.id,Math.round((v.position||0)*1000));
   video.src=v.src;
-  video.muted=false;
+  video.muted=muted;
+  video.playbackRate=speed;
   video.currentTime=v.position||0;
-  video.play().catch(e=>{if(e.name!=='AbortError' && current) playbackError()});
+  video.play().catch(e=>{if(e.name!=='AbortError' && current===v)playbackError()});
 }
 function playbackError() {
   exitPlayer(); toast('이 동영상을 재생할 수 없습니다');
 }
 function exitPlayer() {
   if(!current)return;
+  cancelGesture();
   if(android) android.control('stop',0);
   else {
+    if(document.pictureInPictureElement===video)document.exitPictureInPicture().catch(()=>{});
     if(document.fullscreenElement)document.exitFullscreen();
     video.pause();video.removeAttribute('src');video.load();
   }
-  save(current);current=null;
+  save(current);current=null;playlist=[];index=-1;
   clearTimeout(timer);hero=0;
   document.body.classList.remove('playing');player.hidden=true; render();
 }
+async function pictureInPicture() {
+  if(android)return android.control('pip',0);
+  try {
+    if(document.pictureInPictureElement===video)await document.exitPictureInPicture();
+    else if(document.pictureInPictureEnabled && video.requestPictureInPicture)await video.requestPictureInPicture();
+    else if(video.webkitSupportsPresentationMode?.('picture-in-picture'))video.webkitSetPresentationMode('picture-in-picture');
+    else toast('이 기기에서는 화면 속 화면을 지원하지 않습니다');
+  } catch {toast('화면 속 화면을 열 수 없습니다')}
+}
 function playerAction(action) {
   if(!current)return;
-  if(controls.classList.contains('off')) {reveal();return}
   if(action==='exit')return exitPlayer();
+  if(action==='previous-video')return openTrack(index-1);
+  if(action==='next-video')return openTrack(index+1);
+  if(action==='pip')return pictureInPicture();
   if(action==='toggle') {
     if(android) android.control(paused?'resume':'pause',0);
-    else if(paused) video.play().catch(playbackError); else video.pause();
+    else if(paused) video.play().catch(()=>playbackError()); else video.pause();
   }
   if(action==='heart') toggleFavorite(current);
   if(action==='mute'){
@@ -85,23 +115,107 @@ function playerAction(action) {
     speed=choices[(choices.indexOf(speed)+1)%choices.length];
     if(android) android.control('speed',speed); else video.playbackRate=speed;
   }
-  if(action==='rewind'||action==='forward') seekTo(+seek.value+(action==='forward'?10:-10));
   syncButtons();reveal();
 }
+function bounded(seconds) {
+  return Math.max(0,Math.min(seconds,current.duration||0));
+}
 function seekTo(seconds) {
-  const target=Math.max(0,Math.min(seconds,current.duration));
+  const target=bounded(seconds);
   current.position=target;updateClock(target);
-  if(android) android.control('seek',target*1000); else video.currentTime=target;
+  if(android) android.control('seek',Math.round(target*1000)); else video.currentTime=target;
+  reveal();
+}
+function feedback(target,origin,hold=false) {
+  const diff=Math.round(target-origin);
+  scrubTime.textContent=time(target)+(diff?'  ('+(diff>0?'+':'−')+time(Math.abs(diff))+')':'');
+  scrubTime.hidden=false;
+  clearTimeout(feedbackTimer);
+  if(!hold)feedbackTimer=setTimeout(()=>scrubTime.hidden=true,750);
+}
+function skip(seconds) {
+  const origin=+seek.value;
+  seekTo(origin+seconds);
+  feedback(+seek.value,origin);
 }
 seek.oninput=()=>{dragging=true;updateClock(+seek.value);reveal()};
-seek.onchange=()=>{dragging=false;seekTo(+seek.value);reveal()};
+seek.onchange=()=>{dragging=false;seekTo(+seek.value)};
 seek.onpointercancel=()=>{dragging=false;reveal()};
-player.onclick=e=>{
-  if(e.target.closest('button,input'))return;
-  if(controls.classList.contains('off')||paused)reveal();
+
+function clearTap() {
+  clearTimeout(pendingTap?.timer);
+  pendingTap=null;
+}
+function cancelGesture() {
+  clearTap();
+  clearTimeout(feedbackTimer);
+  scrubTime.hidden=true;
+  if(gesture?.axis==='x' && current)updateClock(gesture.origin);
+  dragging=false;
+  gesture=null;
+}
+function singleTap(x) {
+  const side=x/player.clientWidth;
+  if(side<1/3 || side>2/3)skip(side<.5?-10:10);
+  else if(controls.classList.contains('off'))reveal();
   else controls.classList.add('off');
+}
+function tap(x,y) {
+  // A side tap must not seek if a second tap pauses the video.
+  if(pendingTap) {
+    const first=pendingTap;
+    clearTap();
+    if(Math.hypot(x-first.x,y-first.y)<48)return playerAction('toggle');
+    singleTap(first.x);
+  }
+  pendingTap={x,y,timer:setTimeout(()=>{pendingTap=null;singleTap(x)},300)};
+}
+// Suppress the native fling after a swipe, which can consume the next button tap.
+player.addEventListener('touchstart',e=>{
+  if(e.cancelable && !e.target.closest('button,input'))e.preventDefault();
+},{passive:false});
+player.onpointerdown=e=>{
+  if(!e.isPrimary){cancelGesture();return}
+  if(e.button!==0 || !current)return;
+  if(e.target.closest('button,input')){clearTap();return}
+  // The second press can begin just before the timeout and end after it.
+  if(pendingTap)clearTimeout(pendingTap.timer);
+  player.setPointerCapture(e.pointerId);
+  gesture={id:e.pointerId,x:e.clientX,y:e.clientY,origin:+seek.value};
 };
-player.onpointermove=e=>{if(e.pointerType==='mouse')reveal()};
+player.onpointermove=e=>{
+  if(!gesture) {
+    if(e.pointerType==='mouse')reveal();
+    return;
+  }
+  if(gesture.id!==e.pointerId)return;
+  const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
+  if(!gesture.axis) {
+    if(Math.max(Math.abs(dx),Math.abs(dy))<8)return;
+    clearTap();
+    gesture.axis=Math.abs(dx)>Math.abs(dy)?'x':'y';
+  }
+  if(gesture.axis!=='x')return;
+  dragging=true;
+  const span=Math.min(current.duration||0,120);
+  gesture.target=bounded(gesture.origin+span*dx/player.clientWidth);
+  updateClock(gesture.target);
+  feedback(gesture.target,gesture.origin,true);
+  reveal();
+};
+player.onpointerup=e=>{
+  if(gesture?.id!==e.pointerId)return;
+  const g=gesture;
+  gesture=null;
+  if(g.axis==='x') {
+    dragging=false;
+    seekTo(g.target);
+    feedback(g.target,g.origin);
+  } else if(!g.axis)tap(g.x,g.y);
+};
+player.onpointercancel=cancelGesture;
+player.onlostpointercapture=e=>{if(gesture?.id===e.pointerId)cancelGesture()};
+window.addEventListener('blur',cancelGesture);
 document.addEventListener('fullscreenchange',()=>{full=!!document.fullscreenElement;if(current)syncButtons()});
 for(const e of ['timeupdate','play','pause','ended','loadedmetadata']){
   video.addEventListener(e,()=>tick(video.currentTime,video.duration,video.paused,video.ended));
@@ -109,8 +223,11 @@ for(const e of ['timeupdate','play','pause','ended','loadedmetadata']){
 document.onkeydown=e=>{
   if(e.key==='Escape')return back();
   if(current && !e.target.closest('input,button')){
-    const actions={' ':'toggle',ArrowRight:'forward',ArrowLeft:'rewind',m:'mute',f:'fullscreen'};
-    if(actions[e.key]){e.preventDefault();reveal();playerAction(actions[e.key])}
+    if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+      e.preventDefault();skip(e.key==='ArrowRight'?10:-10);return;
+    }
+    const actions={' ':'toggle',m:'mute',f:'fullscreen'};
+    if(actions[e.key]){e.preventDefault();playerAction(actions[e.key])}
   }
 };
 async function importFile(f) {

@@ -62,7 +62,7 @@
         <span>설정 초기화<small>모든 설정을 기본값으로 되돌립니다.</small></span>
       </button>
       <div class="setting" data-icon="Info">
-        <span>버전 기록<small>LumiPlayer 0.0.5 (v5)</small></span>
+        <span>버전 기록<small>LumiPlayer 0.0.6 (v6)</small></span>
       </div>
     </div>
     <div id="settingsCatalog" hidden>
@@ -89,18 +89,23 @@
 <button data-action="exit" data-icon="ArrowLeft" aria-label="목록으로 돌아가기"></button>
 <b></b><button data-action="heart" aria-label="즐겨찾기"></button>
 </div>
-<div class="transport">
-<button data-action="rewind" aria-label="10초 뒤로" data-icon="RotateCcw"><small>10</small></button>
-<button data-action="toggle" id="toggle" aria-label="재생"></button>
-<button data-action="forward" aria-label="10초 앞으로" data-icon="RotateCw"><small>10</small></button>
-</div>
 <div class="bottom">
-<input id="seek" aria-label="재생 위치" type="range" min="0" max="1" step="0.1" value="0">
-<div class="strip"><span id="clock"></span>
+<span id="clock"></span>
+<div class="strip">
 <button data-action="speed" id="speed" aria-label="재생 속도">1×</button>
 <button data-action="mute" id="mute" data-icon="Volume2" aria-label="음소거"></button>
 <button data-action="fullscreen" id="expand" data-icon="Maximize" aria-label="전체 화면"></button>
-</div></div></div>
+</div>
+<input id="seek" aria-label="재생 위치" type="range" min="0" max="1" step="0.1" value="0">
+<div class="transport">
+<button data-action="previous-video" aria-label="이전 영상" data-icon="SkipBack"></button>
+<button data-action="toggle" id="toggle" aria-label="재생"></button>
+<button data-action="next-video" aria-label="다음 영상" data-icon="SkipForward"></button>
+</div>
+<button data-action="pip" id="pip" aria-label="화면 속 화면 (PiP)" data-icon="PictureInPicture"></button>
+</div>
+</div>
+<output id="scrubTime" hidden></output>
 </section>
 <div id="shade" hidden><div id="panel" tabindex="-1" role="dialog" aria-modal="true"></div></div>
 <div id="toast" role="status" hidden></div>

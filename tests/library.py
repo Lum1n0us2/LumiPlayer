@@ -33,8 +33,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     page.wait_for_function("document.querySelector('video').currentTime>0.2")
     click("toggle")
     assert page.evaluate("document.querySelector('video').paused")
-    click("forward")
-    assert page.evaluate("document.querySelector('video').currentTime") >= 10
+    page.mouse.click(page.viewport_size["width"] * .85, page.viewport_size["height"] / 2)
+    page.wait_for_function("document.querySelector('video').currentTime>=10")
     click("mute")
     assert page.evaluate("document.querySelector('video').muted")
     click("speed")

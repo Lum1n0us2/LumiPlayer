@@ -1,0 +1,239 @@
+package kr.lumi.player;
+
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.text.format.DateUtils;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import java.util.List;
+
+/** Playback controls for devices using the native library instead of WebView. */
+@android.annotation.SuppressLint("ViewConstructor")
+final class BasicPlayer extends FrameLayout {
+    private final MainActivity owner;
+    private final List<String> order;
+    private final LinearLayout top,bottom;
+    private final TextView title,clock,preview;
+    private final ImageButton previous,toggle,next;
+    private final SeekBar bar;
+    private final GestureDetector detector;
+    private int index,origin,target,position,duration;
+    private boolean playing,tracking,scrubbing,vertical;
+    private final Runnable hide=()->showBars(false);
+    private final Runnable hidePreview=this::clearPreview;
+
+    BasicPlayer(MainActivity owner,List<String> order) {
+        super(owner);
+        this.owner=owner;
+        this.order=order;
+        setClickable(true);
+        setContentDescription("재생 조작 버튼 표시 또는 숨기기");
+        top=new LinearLayout(owner);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setBackgroundColor(0xc20d1016);
+        top.setPadding(dp(8),0,dp(16),0);
+        top.addView(button("목록으로 돌아가기",R.drawable.back,()->owner.command("stop",0)),dp(48),dp(48));
+        title=label(16);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setSingleLine();
+        top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        addView(top,new LayoutParams(-1,dp(56),Gravity.TOP));
+
+        bottom=new LinearLayout(owner);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setPadding(dp(8),dp(8),dp(8),dp(10));
+        bottom.setBackgroundColor(0xc20d1016);
+        clock=label(14);
+        clock.setPadding(dp(12),0,dp(12),0);
+        bottom.addView(clock);
+        bar=new SeekBar(owner);
+        bar.setContentDescription("재생 위치");
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar view) {
+                tracking=true;
+                removeCallbacks(hide);
+            }
+            @Override public void onProgressChanged(SeekBar view,int value,boolean user) {
+                if(!user)return;
+                if(tracking)showTime(value);
+                else seek(value);
+            }
+            @Override public void onStopTrackingTouch(SeekBar view) {
+                tracking=false;
+                seek(view.getProgress());
+            }
+        });
+        bottom.addView(bar,-1,dp(36));
+        FrameLayout row=new FrameLayout(owner);
+        LinearLayout center=new LinearLayout(owner);
+        center.setGravity(Gravity.CENTER);
+        previous=button("이전 영상",android.R.drawable.ic_media_previous,()->move(-1));
+        toggle=button("재생",android.R.drawable.ic_media_play,this::togglePlayback);
+        next=button("다음 영상",android.R.drawable.ic_media_next,()->move(1));
+        GradientDrawable circle=new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(0xff0066ff);
+        toggle.setBackground(circle);
+        center.addView(previous,dp(64),dp(48));
+        center.addView(toggle,dp(52),dp(52));
+        center.addView(next,dp(64),dp(48));
+        row.addView(center,new LayoutParams(-2,-1,Gravity.CENTER));
+        row.addView(button("화면 속 화면 (PiP)",R.drawable.picture_in_picture,()->owner.command("pip",0)),
+                new LayoutParams(dp(48),dp(48),Gravity.END|Gravity.CENTER_VERTICAL));
+        bottom.addView(row,-1,dp(52));
+        addView(bottom,new LayoutParams(-1,-2,Gravity.BOTTOM));
+
+        preview=label(20);
+        preview.setPadding(dp(16),dp(8),dp(16),dp(8));
+        GradientDrawable box=new GradientDrawable();
+        box.setCornerRadius(dp(8));
+        box.setColor(0xe0101218);
+        preview.setBackground(box);
+        preview.setVisibility(GONE);
+        addView(preview,new LayoutParams(-2,-2,Gravity.CENTER));
+        detector=new GestureDetector(owner,new Gestures());
+        detector.setIsLongpressEnabled(false);
+    }
+
+    void track(String id,String name) {
+        index=order.indexOf(id);
+        title.setText(name);
+        previous.setEnabled(index>0);
+        next.setEnabled(index+1<order.size());
+        previous.setAlpha(previous.isEnabled()?1f:.35f);
+        next.setAlpha(next.isEnabled()?1f:.35f);
+        clearPreview();
+        tracking=scrubbing=false;
+        sync(false,0,0);
+        reveal();
+    }
+    private void move(int direction) {
+        int i=index+direction;
+        if(i>=0 && i<order.size())owner.startVideo(order.get(i),0);
+    }
+    private void togglePlayback() {
+        owner.command(playing?"pause":"resume",0);
+        reveal();
+    }
+    void sync(boolean active,int value,int length) {
+        duration=Math.max(0,length);
+        position=Math.max(0,value);
+        if(!tracking && !scrubbing)showTime(position);
+        if(playing==active)return;
+        playing=active;
+        toggle.setContentDescription(playing?"일시 정지":"재생");
+        toggle.setImageResource(playing?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play);
+        reveal();
+    }
+    private void showTime(int value) {
+        bar.setMax(duration);
+        if(!tracking)bar.setProgress(value);
+        clock.setText(getResources().getString(R.string.play_time,elapsed(value),elapsed(duration)));
+    }
+    private static String elapsed(int ms) {return DateUtils.formatElapsedTime(ms/1000);}
+    private void clearPreview() {preview.setVisibility(GONE);}
+    private void preview(int value,boolean hold) {
+        removeCallbacks(hidePreview);
+        preview.setText(elapsed(value));
+        preview.setVisibility(VISIBLE);
+        if(!hold)postDelayed(hidePreview,750);
+    }
+    private void seek(int value) {
+        owner.command("seek",value);
+        preview(value,false);
+        reveal();
+    }
+    void reveal() {showBars(true);}
+    private void showBars(boolean show) {
+        removeCallbacks(hide);
+        top.setVisibility(show?VISIBLE:GONE);
+        bottom.setVisibility(show?VISIBLE:GONE);
+        if(show && playing && !tracking && !scrubbing)postDelayed(hide,3100);
+    }
+
+    private final class Gestures extends GestureDetector.SimpleOnGestureListener {
+        @Override public boolean onDown(MotionEvent e) {
+            origin=position;
+            vertical=scrubbing=false;
+            return true;
+        }
+        @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+            if(!isShown())return false;
+            float x=e.getX()/getWidth();
+            if(x<1f/3 || x>2f/3)seek(clamp(position+(x<.5f?-10000:10000)));
+            else performClick();
+            return true;
+        }
+        @Override public boolean onDoubleTap(MotionEvent e) {
+            if(isShown())togglePlayback();
+            return true;
+        }
+        @Override public boolean onScroll(MotionEvent start,MotionEvent e,float dx,float dy) {
+            if(start==null || vertical || e.getPointerCount()!=1)return false;
+            float distance=e.getX()-start.getX();
+            if(!scrubbing && Math.abs(distance)<=Math.abs(e.getY()-start.getY())) {
+                vertical=true;
+                return false;
+            }
+            scrubbing=true;
+            target=clamp(origin+Math.round(distance/getWidth()*Math.min(120000,duration)));
+            showTime(target);
+            preview(target,true);
+            reveal();
+            return true;
+        }
+        private int clamp(int t) {return Math.max(0,Math.min(t,duration));}
+    }
+    @Override public boolean performClick() {
+        super.performClick();
+        showBars(top.getVisibility()!=VISIBLE);
+        return true;
+    }
+    // Single taps call performClick from onSingleTapConfirmed, after the double-tap timeout.
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        detector.onTouchEvent(event);
+        if(scrubbing) {
+            switch(event.getActionMasked()) {
+                case MotionEvent.ACTION_UP:
+                    scrubbing=false;
+                    seek(target);
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    scrubbing=false;
+                    vertical=true;
+                    clearPreview();
+                    showTime(position);
+                    reveal();
+                    break;
+            }
+        }
+        return true;
+    }
+    private int dp(int n) {return Math.round(getResources().getDisplayMetrics().density*n);}
+    private TextView label(int size) {
+        TextView t=new TextView(owner);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(size);
+        return t;
+    }
+    private ImageButton button(String description,int icon,Runnable action) {
+        ImageButton b=new ImageButton(owner);
+        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setImageResource(icon);
+        b.setColorFilter(Color.WHITE);
+        b.setContentDescription(description);
+        b.setOnClickListener(v->action.run());
+        return b;
+    }
+}

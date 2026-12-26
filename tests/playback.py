@@ -1,0 +1,148 @@
+"""Exercise touch controls and playlist order at the Android WebView boundary."""
+import os
+import shutil
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright, expect
+
+root = Path(__file__).resolve().parents[1] / "web"
+server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
+    page = browser.new_page(viewport={"width": 360, "height": 740}, has_touch=True)
+    page.set_default_timeout(4000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.add_init_script("""
+        window.calls=[];
+        const rows = [
+          ['3','Trip 3.mp4','Movies/',true],
+          ['1','Trip 1.mp4','Movies/',true],
+          ['hidden','.Trip 1.mp4','Movies/',true],
+          ['4','Trip 4.mp4','Other/',false],
+          ['2','Trip 2.mp4','Movies/',false]
+        ].map(([id,name,path,favorite])=>({id,name,path,favorite,thumb:'mark.svg?v=1',duration:90,position:20}));
+        window.Lumi={
+          initialize(){libraryLoaded(rows,'full')}, theme(){},
+          play(id,ms){calls.push(['play',id,ms]);tick(ms/1000,90,false,false,id)},
+          control(key,val){
+            calls.push([key,val]);
+            if(key==='pause'||key==='resume'||key==='seek')
+              tick(key==='seek'?val/1000:current.position,90,key==='seek'?paused:key==='pause');
+          }
+        };
+    """)
+    page.goto(f"http://127.0.0.1:{server.server_port}/")
+    loc = page.locator
+    tap = page.touchscreen.tap
+
+    def press(action):
+        loc(f'[data-action="{action}"]:visible').first.tap()
+
+    def command():
+        return page.evaluate("calls.at(-1)")
+
+    loc('[data-folder="Movies/"]').tap()
+    expect(loc(".card")).to_have_count(3)
+    loc('.card[data-id="2"] .entry').tap()
+    expect(loc(".top b")).to_have_text("Trip 2.mp4")
+    expect(loc("#controls [data-action=rewind],#controls [data-action=forward]")).to_have_count(0)
+    for w, h in [(320, 580), (360, 740), (412, 840), (600, 300), (790, 360), (1280, 720)]:
+        page.set_viewport_size({"width": w, "height": h})
+        assert page.evaluate("""()=>{
+            const box=s=>document.querySelector(s).getBoundingClientRect();
+            const prev=box('[data-action=previous-video]'), play=box('#toggle');
+            const next=box('[data-action=next-video]'), pip=box('#pip');
+            return Math.abs(play.x+play.width/2-innerWidth/2)<1 && play.top>=box('#seek').bottom
+              && prev.right<=play.left && play.right<=next.left && next.right<=pip.left
+              && pip.right<=innerWidth && pip.bottom<=innerHeight && box('.top').bottom<innerHeight/2
+              && !Array.from(document.querySelectorAll('#controls button')).some(b=>{
+                const r=b.getBoundingClientRect();
+                return r.left<0 || r.right>innerWidth || r.bottom>innerHeight || r.top<0;
+              });
+        }"""), (w, h)
+    page.set_viewport_size({"width": 360, "height": 740})
+
+    # A double tap on a side must pause without also jumping by ten seconds.
+    tap(315, 340)
+    tap(314, 343)
+    page.wait_for_timeout(360)
+    assert page.evaluate("calls") == [["play", "2", 20000], ["pause", 0]]
+    tap(319, 350)
+    page.wait_for_function("current.position===30")
+    tap(30, 350)
+    page.wait_for_function("current.position===20")
+    tap(180, 350)
+    expect(loc("#controls")).to_have_class("off")
+    tap(35, 350)
+    tap(36, 353)
+    expect(loc("#toggle")).to_have_attribute("aria-label", "일시 정지")
+    assert command() == ["resume", 0]
+
+    cdp = page.context.new_cdp_session(page)
+
+    def touch(event, x=0, y=350):
+        points = [{"x": x, "y": y}] if event in ("touchStart", "touchMove") else []
+        cdp.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+
+    touch("touchStart", 90)
+    touch("touchMove", 150)
+    touch("touchMove", 270)
+    expect(loc("#scrubTime")).to_contain_text("01:05")
+    touch("touchEnd")
+    assert command() == ["seek", 65000], command()
+    touch("touchStart", 310)
+    touch("touchMove", 16)
+    touch("touchCancel")
+    assert page.evaluate("current.position") == 65
+    touch("touchStart", 310)
+    touch("touchMove", 16)
+    touch("touchEnd")
+    assert command() == ["seek", 0]
+    tap(30, 350)
+    page.wait_for_timeout(370)
+    assert command() == ["seek", 0]
+    touch("touchStart", 180)
+    touch("touchMove", 181, 120)
+    touch("touchEnd")
+    page.wait_for_timeout(350)
+    assert page.evaluate("current.position") == 0
+
+    press("pip")
+    assert command() == ["pip", 0], (page.evaluate('calls'), errors)
+    press("next-video")
+    expect(loc(".top b")).to_have_text("Trip 3.mp4")
+    expect(loc('[data-action="next-video"]')).to_be_disabled()
+    page.evaluate("tick(45,90,true,false,'2')")
+    assert page.evaluate("current.position") == 20
+    press("previous-video")
+    assert command() == ["play", "2", 0]
+    press("previous-video")
+    expect(loc('[data-action="previous-video"]')).to_be_disabled()
+    press("exit")
+    expect(loc(".card")).to_have_count(3)
+    loc("nav button").nth(2).tap()
+    loc(".card .entry").first.tap()
+    press("next-video")
+    expect(loc(".top b")).to_have_text("Trip 3.mp4")
+    expect(loc('[data-action="next-video"]')).to_be_disabled()
+    press("exit")
+    loc("nav button").nth(1).tap()
+    press("search")
+    loc("#search").fill("Trip 4")
+    loc(".card .entry").tap()
+    expect(loc('[data-action="previous-video"]')).to_be_disabled()
+    expect(loc('[data-action="next-video"]')).to_be_disabled()
+    tap(315, 350)
+    press("exit")
+    page.wait_for_timeout(360)
+    assert command() == ["stop", 0]
+    assert not errors, errors
+    browser.close()
+server.shutdown()
+print("Touch controls, scrubbing, layout, PiP dispatch and playlist checks passed.")

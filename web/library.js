@@ -26,7 +26,7 @@ const byId = id => videos.find(v=>v.id===id);
 const prefs = JSON.parse(localStorage.getItem('preferences')||'{}');
 if(android?.readSettings)Object.assign(prefs,JSON.parse(android.readSettings()));
 const state = JSON.parse(localStorage.getItem('video-state')||'{}');
-let videos=[], tab=0, folder=null, hero=0, sort=prefs.sort||0, list=!!prefs.list;
+let videos=[], visibleFiles=[], tab=0, folder=null, hero=0, sort=prefs.sort||0, list=!!prefs.list;
 let ascending=prefs.ascending??(sort===1), display={...defaults,...prefs.display};
 let permission='loading', menuVideo, lastFocus, toastTimer;
 function save(v) {
@@ -99,6 +99,7 @@ function render() {
   const items=videos.filter(v=>listed(v) && (!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
     && (tab!==2 || v.favorite) && v.name.toLocaleLowerCase().includes(query)).sort(compare);
   const {groups,files}=browse(items);
+  visibleFiles=files;
   const label=query?'검색 결과':folder?escapeHtml(pathName(folder)):['폴더','모든 동영상','즐겨찾기'][tab];
   $('#heading').innerHTML=`${folder?button('back','폴더 목록','ArrowLeft'):''}<h2>${label}</h2>
   <b>${groups.length+files.length}</b>

@@ -2,6 +2,9 @@ package kr.lumi.player;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.PictureInPictureParams;
+import android.graphics.Rect;
+import android.util.Rational;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -49,7 +52,11 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView browser;
     private BasicLibrary basic;
-    private android.widget.MediaController controller;
+    private BasicPlayer controller;
+    private String videoId;
+    private int pendingSeek=-1;
+    private boolean enteringPip,muted;
+    private float speed=1f;
     private FrameLayout root;
     private VideoLibrary library;
     private SharedPreferences options;
@@ -388,35 +395,47 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void startVideo(String id,int start) {
-        if(video!=null)return;
-        Uri uri=library.find(id);
-        if(uri==null) {failure();return;}
+    void startVideo(String id,int start) {
+        VideoLibrary.Target item=library.target(id);
+        if(item==null || item.uri==null) {failure();return;}
+        if(video!=null)releaseSurface();
         VideoView surface=new VideoView(this);
         video=surface;
+        videoId=id;
         ended=false;
         systemBars();
         root.addView(surface,0,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         if(basic!=null) {
             basic.setVisibility(View.GONE);
-            controller=new android.widget.MediaController(this);
-            surface.setMediaController(controller);
+            if(controller==null) {
+                controller=new BasicPlayer(this,basic.playbackOrder(id));
+                root.addView(controller);
+            }
+            controller.track(id,item.name);
         }
+        int resume=basic!=null?options.getInt("position:"+id,0):start;
         surface.setOnPreparedListener(mp->{
             if(surface!=video)return;
             media=mp;
-            if(start>0)surface.seekTo(start);
-            if(active) surface.start();
-            if(basic==null)clock.run();
-            else {
-                basic.markPlayed(id,false);
-                if(active)controller.show();
-                surface.requestFocus();
+            mp.setOnSeekCompleteListener(player->{
+                if(surface!=video || player!=media)return;
+                pendingSeek=-1;
+                sync();
+            });
+            if(muted)mp.setVolume(0,0);
+            if(resume>0 && resume<mp.getDuration())seek(resume);
+            if(active || isInPictureInPictureMode()) {
+                surface.start();
+                if(speed!=1f)command("speed",speed);
             }
+            if(basic!=null)basic.markPlayed(id,false);
+            ui.removeCallbacks(clock);
+            clock.run();
         });
         surface.setOnCompletionListener(mp->{
             if(surface!=video)return;
             ended=true;
+            pendingSeek=-1;
             if(basic!=null)basic.markPlayed(id,true);
             sync();
         });
@@ -424,7 +443,7 @@ public final class MainActivity extends Activity {
             if(surface==video)failure();
             return true;
         });
-        try {surface.setVideoURI(uri);}
+        try {surface.setVideoURI(item.uri);}
         catch(RuntimeException e){failure();}
     }
 
@@ -435,49 +454,125 @@ public final class MainActivity extends Activity {
             ui.postDelayed(this,400);
         }
     };
+    private int position() {
+        return pendingSeek>=0?pendingSeek:Math.max(0,video.getCurrentPosition());
+    }
     private void sync() {
-        if(video==null||media==null||basic!=null)return;
+        if(video==null || media==null)return;
         boolean playing=video.isPlaying();
+        int length=video.getDuration(),now=position();
         if(playing)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        js("tick("+video.getCurrentPosition()/1000d+","+video.getDuration()/1000d+","+!playing+","+ended+")");
+        if(controller!=null)controller.sync(playing,ended?length:now,length);
+        else js("tick("+now/1000d+","+length/1000d+","+!playing+","+ended+","+JSONObject.quote(videoId)+")");
     }
-    private void command(String action,double value) {
+    private void releaseSurface() {
+        ui.removeCallbacks(clock);
+        if(basic!=null && media!=null) {
+            options.edit().putInt("position:"+videoId,ended?0:position()).apply();
+        }
+        VideoView surface=video;
+        video=null;
+        media=null;
+        videoId=null;
+        pendingSeek=-1;
+        surface.stopPlayback();
+        root.removeView(surface);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    private void seek(int target) {
+        int bounded=Math.max(0,Math.min(target,video.getDuration()));
+        media.seekTo(bounded,MediaPlayer.SEEK_CLOSEST);
+        // Keep the new time on screen while the decoder finishes the seek.
+        pendingSeek=bounded;
+        ended=false;
+    }
+    void command(String action,double value) {
         if(video==null)return;
         if(action.equals("stop")) {
-            ui.removeCallbacks(clock);
-            if(controller!=null) {controller.hide();controller=null;}
-            video.stopPlayback();
-            root.removeView(video);
-            video=null;media=null;fullscreen=false;
+            releaseSurface();
+            if(controller!=null) {root.removeView(controller);controller=null;}
+            fullscreen=muted=enteringPip=false;
+            speed=1f;
             if(basic!=null)basic.setVisibility(View.VISIBLE);
+            if(browser!=null)browser.setVisibility(View.VISIBLE);
             if(dirty && active)ui.post(refreshChanges);
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             systemBars();
             return;
         }
+        if(action.equals("fullscreen")) {
+            fullscreen=value!=0;systemBars();return;
+        }
+        if(action.equals("pip")) {enterPip();return;}
         if(media==null)return;
         try {
             switch(action) {
                 case "pause": video.pause(); break;
                 case "resume":
-                    if(ended)video.seekTo(0);
-                    ended=false;video.start();break;
-                case "seek":
-                    ended=false;
-                    media.seekTo((long)value,MediaPlayer.SEEK_CLOSEST);
-                    break;
+                    if(ended)seek(0);
+                    video.start();break;
+                case "seek": seek((int)value);break;
                 case "mute":
-                    float level=value==0?1:0;media.setVolume(level,level);break;
+                    muted=value!=0;
+                    float level=muted?0:1;
+                    media.setVolume(level,level);break;
                 case "speed":
                     boolean paused=!video.isPlaying();
                     media.setPlaybackParams(media.getPlaybackParams().setSpeed((float)value));
+                    speed=(float)value;
                     if(paused)video.pause();
                     break;
-                case "fullscreen": fullscreen=value!=0;systemBars();break;
             }
             sync();
         } catch(IllegalArgumentException | IllegalStateException e){js("toast('이 파일에서는 지원하지 않는 기능입니다')");}
+    }
+
+    private void enterPip() {
+        if(enteringPip || isInPictureInPictureMode())return;
+        if(!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            Toast.makeText(this,"이 기기에서는 화면 속 화면을 지원하지 않습니다",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(media==null || !active) {
+            Toast.makeText(this,"동영상이 준비되면 다시 시도해 주세요",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Rect bounds=new Rect();
+        PictureInPictureParams.Builder params=new PictureInPictureParams.Builder();
+        // Only the PiP button should keep playback running when leaving the app.
+        if(Build.VERSION.SDK_INT>=31)params.setAutoEnterEnabled(false);
+        if(video.getGlobalVisibleRect(bounds) && bounds.height()>0) {
+            // Keep portrait and ultrawide videos within the platform's legal aspect range.
+            int ratio=Math.round(1000f*bounds.width()/bounds.height());
+            params.setAspectRatio(new Rational(Math.max(420,Math.min(2380,ratio)),1000));
+            params.setSourceRectHint(bounds);
+        }
+        enteringPip=true;
+        showOverlay(false);
+        try {
+            if(enterPictureInPictureMode(params.build()))return;
+        } catch(IllegalStateException | IllegalArgumentException | SecurityException ignored) {
+            // Device policy, app access or the current window mode can prevent PiP.
+        }
+        enteringPip=false;
+        showOverlay(true);
+        Toast.makeText(this,"화면 속 화면을 열 수 없습니다. 앱의 화면 속 화면 권한을 확인하세요.",Toast.LENGTH_LONG).show();
+    }
+
+    private void showOverlay(boolean show) {
+        View overlay=controller!=null?controller:browser;
+        if(overlay==null || video==null)return;
+        overlay.setVisibility(show?View.VISIBLE:View.INVISIBLE);
+        if(show) {
+            if(controller!=null)controller.reveal();
+            else js("if(current)reveal()");
+        }
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean pip,Configuration config) {
+        super.onPictureInPictureModeChanged(pip,config);
+        enteringPip=false;
+        showOverlay(!pip);
     }
 
     @Override public void onBackPressed(){
@@ -488,11 +583,17 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause(){
         active=false;scannedOnResume=false;
-        if(video!=null && video.isPlaying()) command("pause",0);
+        if(video!=null && !enteringPip && !isInPictureInPictureMode() && video.isPlaying()) command("pause",0);
         super.onPause();
     }
     @Override protected void onResume(){
         super.onResume();active=true;systemBars();
+        // A quick return can coalesce the PiP callbacks. Restore controls from
+        // the current window state even if the mode-change callback was skipped.
+        if(video!=null && !isInPictureInPictureMode()) {
+            enteringPip=false;
+            showOverlay(true);
+        }
         loadLibrary();
         picking=false;
     }
