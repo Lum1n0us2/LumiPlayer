@@ -32,7 +32,21 @@ import java.util.UUID;
 final class VideoLibrary {
     private final Context context;
     private final ContentResolver resolver;
-    private volatile Map<String,Uri> sources = new LinkedHashMap<>();
+    static final class Target {
+        final Uri uri;  // null for a physical folder
+        final String name, path;
+        // Folder targets have an ExternalStorageProvider document ID. Legacy videos
+        // have a DATA path. Scoped videos are addressed exclusively by URI.
+        final String documentId, legacyFile;
+        Target(Uri uri, String name, String path, String documentId, String legacyFile) {
+            this.uri=uri;
+            this.name=name;
+            this.path=path;
+            this.documentId=documentId;
+            this.legacyFile=legacyFile;
+        }
+    }
+    private volatile Map<String,Target> sources = new LinkedHashMap<>();
     private final LruCache<String,byte[]> cache = new LruCache<String,byte[]>(8*1024*1024) {
         @Override protected int sizeOf(String key, byte[] data) { return data.length; }
     };
@@ -45,12 +59,56 @@ final class VideoLibrary {
         resolver = context.getContentResolver();
     }
 
-    Uri find(String id) { return sources.get(id); }
+    Target target(String key) { return sources.get(key); }
+    Uri find(String id) {
+        Target target=target(id);
+        return target==null?null:target.uri;
+    }
+
+    boolean duplicate(Target current,String name) {
+        if(current.uri==null) {
+            String parent=current.path.substring(0,current.path.length()-current.name.length()-1);
+            Target sibling=target(parent+name+"/");
+            return sibling!=null && !sibling.path.equals(current.path);
+        }
+        for(Target t:sources.values()) {
+            if(t.uri!=null && !t.uri.equals(current.uri) && t.path.equals(current.path)
+                    && t.name.equalsIgnoreCase(name))return true;
+        }
+        return false;
+    }
+
+    void documentChanged(Uri old, Uri updated) {
+        if(old.equals(selected))selected=updated;
+        if(old.equals(updated))return;
+        int read=android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        try { resolver.releasePersistableUriPermission(old,read); }
+        catch(SecurityException ignored) {}
+        if(updated!=null) {
+            try {resolver.takePersistableUriPermission(updated,read);}
+            catch(SecurityException ignored) {selected=updated;}
+        }
+    }
+
+    // Register only real ancestors returned by MediaStore. Neither volume roots
+    // nor virtual groups such as picked documents are editable directories.
+    private static void addFolders(Map<String,Target> targets,String prefix,String volume,String relative) {
+        if(volume==null || relative.isEmpty() || relative.startsWith("/"))return;
+        StringBuilder path=new StringBuilder();
+        for(String segment:relative.split("/")) {
+            if(segment.isEmpty() || segment.equals(".") || segment.equals(".."))return;
+            if(path.length()>0)path.append('/');
+            path.append(segment);
+            String key=prefix+path+"/";
+            if(!targets.containsKey(key))
+                targets.put(key,new Target(null,segment,key,volume+":"+path,null));
+        }
+    }
     String getSelectedId() { return selectedId; }
 
     JSONArray scan(boolean canQuery, Uri picked) throws JSONException {
         if (picked != null) selected = picked;
-        Map<String,Uri> next = new LinkedHashMap<>();
+        Map<String,Target> next = new LinkedHashMap<>();
         JSONArray rows = new JSONArray();
         if (canQuery) {
             boolean scoped=Build.VERSION.SDK_INT>=29;
@@ -66,21 +124,33 @@ final class VideoLibrary {
                     Uri base = volume==null ? collection : Media.getContentUri(volume);
                     Uri uri = ContentUris.withAppendedId(base, cursor.getLong(0));
                     String id = "m" + cursor.getLong(0) + "_" + cursor.getLong(3);
-                    String path = cursor.getString(9);
-                    String bucket = cursor.getString(2);
-                    if(!scoped && path!=null) {
-                        path=new File(path).getParent();
-                        if(path!=null)path=path.replaceFirst("^/storage/emulated/[0-9]+/","")
-                                .replaceFirst("^/storage/","")+"/";
+                    String raw=cursor.getString(9);
+                    String bucket=cursor.getString(2);
+                    String relative=raw;
+                    String storage=MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume)?"primary":volume;
+                    if(!scoped && raw!=null) {
+                        String parent=new File(raw).getParent();
+                        relative=null;
+                        if(parent!=null && parent.matches("/storage/emulated/[0-9]+(/.*)?")) {
+                            storage="primary";
+                            relative=parent.replaceFirst("^/storage/emulated/[0-9]+/?","");
+                        } else if(parent!=null && parent.matches("/storage/[^/]+(/.*)?")) {
+                            storage=parent.split("/")[2];
+                            relative=parent.replaceFirst("^/storage/[^/]+/?","");
+                        }
                     }
-                    if(path==null || path.isEmpty())path=bucket==null?"기타/":bucket+"/";
-                    if(volume!=null && !MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume))
-                        path="외장 저장소 ("+volume+")/"+path;
+                    String prefix=storage==null || storage.equals("primary")?"":"외장 저장소 ("+storage+")/";
+                    if(relative!=null) {
+                        if(relative.equals("/"))relative="";
+                        if(!relative.isEmpty() && !relative.endsWith("/"))relative+="/";
+                        addFolders(next,prefix,storage,relative);
+                    }
+                    String path=prefix+(relative==null?(bucket==null?"기타":bucket)+"/":relative);
                     JSONObject item=row(id,cursor.getString(1),bucket,cursor.getLong(3),
                             cursor.getLong(4),cursor.getLong(5)*1000L);
                     item.put("path",path).put("width",cursor.getInt(6)).put("height",cursor.getInt(7))
                             .put("mime",cursor.getString(8));
-                    next.put(id,uri);
+                    next.put(id,new Target(uri,item.getString("name"),path,null,scoped?null:raw));
                     rows.put(item);
                 }
             }
@@ -90,6 +160,9 @@ final class VideoLibrary {
                 addDocument(next, rows, grant.getUri());
         }
         selectedId = selected == null ? null : addDocument(next, rows, selected);
+        // Do not offer a real folder operation on a mixed virtual group.
+        if(next.keySet().stream().anyMatch(id->id.startsWith("d") && !id.endsWith("/")))
+            next.remove("불러온 파일/");
         sources = next;
         return rows;
     }
@@ -152,7 +225,7 @@ final class VideoLibrary {
                 .put("thumb","thumb/"+id+"?v="+modified);
     }
 
-    private String addDocument(Map<String,Uri> next, JSONArray rows, Uri uri) throws JSONException {
+    private String addDocument(Map<String,Target> next, JSONArray rows, Uri uri) throws JSONException {
         if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) return null;
         try {
             String type = resolver.getType(uri);
@@ -178,7 +251,7 @@ final class VideoLibrary {
                 } catch (RuntimeException ignored) { /* Updated when playback starts. */ }
                 finally { release(metadata); }
                 rows.put(row(id,c.getString(0),"불러온 파일",c.getLong(1),duration,0).put("mime",type));
-                next.put(id,uri);
+                next.put(id,new Target(uri,rows.getJSONObject(rows.length()-1).getString("name"),"불러온 파일/",null,null));
                 return id;
             }
         } catch (RuntimeException unavailable) { return null; }

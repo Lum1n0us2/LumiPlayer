@@ -41,6 +41,7 @@ with sync_playwright() as p:
 
     expect(loc(".accessNote")).to_be_visible()
     click('grant')
+    loc('nav button').nth(1).click()
     expect(loc(".accessNote")).to_have_count(0)
     assert ids() == "cab"
     for idx, (asc, desc) in enumerate([
@@ -67,13 +68,14 @@ with sync_playwright() as p:
         loc(f'[data-field="{key}"]').click()
     click('apply')
     page.reload()
+    loc('nav button').nth(1).click()
     expect(loc("#items.list .card")).to_have_count(3)
     expect(loc("#items .thumb")).to_have_count(0)
     assert page.evaluate("window.askedRates") is True
     assert ids() == "bca"
     expect(loc(".card").first).to_contain_text("동영상 2.webm")
     expect(loc(".card").first).to_contain_text("30 fps")
-    loc('nav button').nth(1).click()
+    loc('nav button').nth(0).click()
     expect(loc('.folder')).to_have_count(2)
     click('folder')
     assert ids() == 'c'

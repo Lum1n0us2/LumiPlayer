@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     click("info")
     expect(locate("#panel")).to_contain_text("test-video.mp4")
     click("close")
-    locate("nav button").nth(1).click()
+    locate("nav button").nth(0).click()
     click("folder")
     expect(locate("#items .card")).to_have_count(1)
     locate("nav button").nth(2).click()
@@ -73,6 +73,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     expect(locate('html')).to_have_class('dark')
     click("clear")
     click("confirm")
+    click("back")
     expect(locate("#hero")).to_have_count(0)
     assert not errors, errors
     browser.close()

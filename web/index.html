@@ -30,8 +30,33 @@
 <div id="heading"></div>
 <div id="items"></div>
 </main>
+<div id="selectionBar" role="group" aria-label="선택한 항목" hidden>
+  <button data-action="deselect" aria-label="선택 해제" data-icon="X"></button>
+  <strong aria-live="polite"></strong>
+  <button data-action="rename" data-icon="Pencil">이름 변경</button>
+  <button data-action="delete" data-icon="Trash2">삭제</button>
+</div>
 <input type="file" id="file" accept="video/*" multiple hidden>
 </div>
+<section id="settingsPage" hidden aria-label="설정">
+  <header><div class="wrap toolbar">
+    <button data-action="back" aria-label="뒤로" data-icon="ArrowLeft"></button><h2>설정</h2>
+  </div></header>
+  <div class="wrap settingsBody">
+    <h3>일반</h3>
+    <button class="setting" data-action="clear" data-icon="Eraser">
+      <span>사용 기록 삭제<small>재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.</small></span>
+    </button>
+    <button class="setting" data-action="reset" data-icon="RotateCcw">
+      <span>설정 초기화<small>보기, 정렬, 화면 모드를 기본값으로 되돌립니다.</small></span>
+    </button>
+    <div class="setting" data-icon="Info">
+      <span>버전 기록<small>LumiPlayer 0.0.3 (v3)</small></span>
+    </div>
+    <h3>화면 모드</h3>
+    <div class="themes" role="group" aria-label="화면 모드"></div>
+  </div>
+</section>
 <section id="player" hidden aria-label="동영상 재생">
 <video playsinline preload="metadata"></video>
 <div id="controls">
@@ -57,5 +82,6 @@
 <script src="icons.js"></script>
 <script src="view-options.js"></script>
 <script src="library.js"></script>
+<script src="management.js"></script>
 <script src="player.js"></script>
 </body></html>

@@ -138,7 +138,7 @@ $('#file').onchange=async e=>{
   const files=[...e.target.files];e.target.value='';
   const added=[];
   for(const f of files){const v=await importFile(f);if(v)added.push(v)}
-  navigate(0);
+  navigate(1);
   if(added.length===1)playVideo(added[0]);
 };
 render();

@@ -49,13 +49,14 @@ public final class MainActivity extends Activity {
     private android.widget.MediaController controller;
     private FrameLayout root;
     private VideoLibrary library;
+    private FileActions files;
     private VideoView video;
     private MediaPlayer media;
     private boolean ready, active, dark, fullscreen, ended;
     private volatile int generation;
     private boolean watching, dirty, picking, requesting, includeRates;
     private final Runnable refreshChanges=()->{
-        if(active && ready && !picking && !requesting && video==null)scan(null);
+        if(active && ready && !picking && !requesting && !files.busy() && video==null)scan(null);
     };
     private final ContentObserver changes=new ContentObserver(ui) {
         @Override public void onChange(boolean selfChange) {
@@ -70,6 +71,13 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         library=new VideoLibrary(getApplicationContext());
+        files=new FileActions(this,library,worker,deleted->{
+            if(deleted!=null) {
+                if(basic!=null)basic.discardDeleted(deleted);
+                else js("discardDeleted("+JSONObject.quote(deleted)+")");
+            }
+            scan(null);
+        });
         root=new FrameLayout(this);
         setContentView(root);
         if(Build.VERSION.SDK_INT>=35) {
@@ -112,7 +120,7 @@ public final class MainActivity extends Activity {
         }
         dark=false;
         systemBars();
-        basic=new BasicLibrary(this,library,worker,()->scan(null),this::pickFile,this::requestAccess,
+        basic=new BasicLibrary(this,library,worker,files,()->scan(null),this::pickFile,this::requestAccess,
                 id->startVideo(id,0),enabled->{
                     includeRates=enabled;
                     if(enabled)scan(null);
@@ -140,7 +148,7 @@ public final class MainActivity extends Activity {
                         byte[] data=library.thumbnail(path.substring(6),"1".equals(u.getQueryParameter("large")));
                         if(data!=null) return new WebResourceResponse("image/jpeg",null,new ByteArrayInputStream(data));
                     }
-                    if(path.matches("index\\.html|mark\\.svg|style\\.css|(library|icons|player|view-options)\\.js")) {
+                    if(path.matches("index\\.html|mark\\.svg|style\\.css|(library|icons|player|view-options|management)\\.js")) {
                         String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?
                                 "text/css":path.endsWith(".svg")?"image/svg+xml":"text/html";
                         return new WebResourceResponse(type,"utf-8",getAssets().open(path));
@@ -161,7 +169,7 @@ public final class MainActivity extends Activity {
         return Build.VERSION.SDK_INT>=34 && allowed(LIMITED);
     }
     private void loadLibrary() {
-        if(!active || !ready || requesting || picking || video!=null)return;
+        if(!active || !ready || requesting || picking || files.busy() || video!=null)return;
         if(!allowed(READ) && !hasLimitedAccess() && !getPreferences(0).getBoolean("asked",false)) {
             requestAccess();
             return;
@@ -229,7 +237,7 @@ public final class MainActivity extends Activity {
                 if(playId!=null)startVideo(playId,0);
             } else {
                 String code="libraryLoaded("+data+",'"+access+"')";
-                if(playId!=null)code+=";navigate(0);playVideo(byId("+JSONObject.quote(playId)+"))";
+                if(playId!=null)code+=";navigate(1);playVideo(byId("+JSONObject.quote(playId)+"))";
                 js(code);
             }
         });
@@ -243,7 +251,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if (request!=OPEN) return;
+        if(request!=OPEN) {files.result(request,result,data);return;}
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
         if(uri!=null) {
             try {getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
@@ -253,6 +261,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(request,permissions,results);
+        files.permissionResult(request,results);
         if(request==ACCESS) {
             requesting=false;
             if(ready)scan(null);
@@ -270,6 +279,18 @@ public final class MainActivity extends Activity {
                 includeRates=enabled;
                 if(changed && enabled) scan(null);
             });
+        }
+        @JavascriptInterface public void edit(boolean folder,String key,boolean delete) {
+            ui.post(()->{if(video==null && active)files.edit(folder,key,delete);});
+        }
+        @JavascriptInterface public void updateSettings(boolean clear) {
+            BasicLibrary.updateOptions(getSharedPreferences("basicLibrary",0),clear);
+        }
+        @JavascriptInterface public int takeSettingsChanges() {
+            android.content.SharedPreferences prefs=getSharedPreferences("basicLibrary",0);
+            int changes=prefs.getInt("webChanges",0);
+            if(changes!=0)prefs.edit().remove("webChanges").apply();
+            return changes;
         }
         @JavascriptInterface public void pick(){ui.post(MainActivity.this::pickFile);}
         @JavascriptInterface public void grant(){ui.post(MainActivity.this::requestAccess);}
@@ -393,6 +414,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed(){
         if(basic!=null && video!=null)command("stop",0);
+        else if(basic!=null && basic.back())return;
         else if(ready && browser!=null)js("back()");
         else finish();
     }

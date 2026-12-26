@@ -259,3 +259,42 @@ h1{font-size:23px}
   .options label{font-size:12px}
   .options input{width:15px;height:15px}
 }
+
+/* Selection replaces mobile navigation while a file or folder is selected. */
+.entry{position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.entry img{-webkit-user-drag:none}
+.entry.selected{outline:2px solid var(--blue);outline-offset:3px;color:var(--ink);background:var(--accent)}
+.check{position:absolute;top:7px;left:7px;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--blue);border:2px solid #fff;color:white}
+.check svg{stroke-width:3}
+.compact .selected{padding-left:38px}
+.compact .check{top:calc(50% - 12px)}
+#selectionBar{position:fixed;z-index:120;bottom:18px;left:50%;transform:translateX(-50%);width:min(480px,100%);display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+#selectionBar strong{margin-right:auto;font-size:15px}
+#selectionBar button{flex:none;min-height:46px;padding:0 10px;font-size:15px}
+#selectionBar svg{width:19px}
+#selectionBar [data-action=delete]{color:#d93642}
+.dark #selectionBar [data-action=delete]{color:#ff8383}
+#newName{border:1px solid var(--border);border-radius:6px;padding:10px;width:100%;margin-bottom:8px}
+#panel [role=alert]{color:#d93642;font-size:14px}
+#settingsPage .wrap{max-width:700px}
+#settingsPage .toolbar{gap:12px}
+#settingsPage .toolbar button{margin-left:-9px}
+.settingsBody{padding-bottom:42px}
+.settingsBody h3{font-size:15px;color:var(--tint);margin:32px 0 8px}
+.setting{display:flex;align-items:center;justify-content:flex-start;gap:18px;text-align:left;font-size:17px;font-weight:600;padding:20px 12px;width:100%;border-radius:0}
+.setting+.setting{border-top:1px solid var(--border)}
+.setting svg{flex:none;color:var(--muted)}
+.setting small{display:block;margin-top:4px}
+.settingsBody .themes{margin-top:16px;gap:10px}
+@media(max-width:767px){
+  .selecting nav{visibility:hidden}
+  #selectionBar{bottom:0;border-width:1px 0 0;border-radius:0;gap:4px;padding:6px 10px calc(6px + env(safe-area-inset-bottom))}
+  #selectionBar button{min-height:52px;padding:0 8px;gap:5px;font-size:14px}
+  #selectionBar strong{font-size:14px}
+  #selectionBar [data-action=deselect]{padding:0}
+  .setting{font-size:16px;gap:14px;padding:18px 4px}
+  .setting small{font-size:13px}
+  .settingsBody h3{margin-top:24px}
+  .settingsBody .themes{gap:6px}
+  .check{width:22px;height:22px;top:5px;left:5px}
+}

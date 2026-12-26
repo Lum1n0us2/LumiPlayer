@@ -37,7 +37,7 @@ function compare(a,b) {
 }
 
 function browse(items) {
-  if(tab!==1 || $('#search').value.trim() || (folder && prefs.flat))
+  if(tab!==0 || $('#search').value.trim() || (folder && prefs.flat))
     return {files:items,groups:[]};
   const files=[], groups=new Map();
   const prefix=folder||'';

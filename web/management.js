@@ -1,0 +1,192 @@
+'use strict';
+let libraryScroll=0;
+function refreshThemes() {
+  const themes=$('.themes');
+  if(!themes.children.length) {
+    themes.innerHTML=themeNames.map((name,i)=>
+      `<button data-action="theme" data-i="${i}">${icon(['Monitor','Sun','Moon'][i])}${name}</button>`
+    ).join('');
+  }
+  [...themes.children].forEach((b,i)=>b.setAttribute('aria-pressed',i===(prefs.theme||0)));
+}
+function openSettings() {
+  libraryScroll=window.scrollY;
+  $('#library').hidden=true;
+  $('#settingsPage').hidden=false;
+  refreshThemes();
+  window.scrollTo(0,0);
+  $('#settingsPage button').focus({preventScroll:true});
+}
+function closeSettings() {
+  $('#settingsPage').hidden=true;
+  $('#library').hidden=false;
+  window.scrollTo(0,libraryScroll);
+  $('[data-action=settings]').focus({preventScroll:true});
+}
+function confirmSettings(option) {
+  const clear=option==='clear';
+  dialog(clear?'사용 기록을 삭제할까요?':'설정을 초기화할까요?',
+    `<p>${clear?'재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기는 유지됩니다.':
+    '보기, 정렬, 화면 모드를 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.'}</p>
+    <div class="confirm"><button data-action="close">취소</button>
+    <button class="primary" data-action="confirm" data-option="${option}">${clear?'기록 삭제':'초기화'}</button></div>`);
+}
+function updateSettings(option,fromNative=false) {
+  if(option==='clear') {
+    for(const id of Object.keys(state)) {
+      if(state[id].favorite)state[id]={favorite:true};
+      else delete state[id];
+    }
+    for(const v of videos) {
+      v.position=v.seen=0;
+      // Preview media has pre-filled resume points. Keep them cleared on reload.
+      if(!android)state[v.id]={favorite:v.favorite,position:0,seen:0};
+    }
+    localStorage.setItem('video-state',JSON.stringify(state));
+    localStorage.removeItem('search-history');
+    $('#search').value='';
+    $('#searchBox').hidden=true;
+    hero=0;
+  } else {
+    const rates=needsRates();
+    for(const key of Object.keys(prefs))delete prefs[key];
+    localStorage.removeItem('preferences');
+    sort=0;
+    list=ascending=false;
+    display={...defaults};
+    applyTheme();
+    refreshThemes();
+    if(android && rates)android.frameRates(false);
+  }
+  if(!fromNative) {
+    android?.updateSettings?.(option==='clear');
+    toast(option==='clear'?'사용 기록을 삭제했습니다':'설정을 초기화했습니다');
+  }
+  render();
+}
+
+// Track one item by its library key, even if a metadata refresh replaces the DOM.
+const itemsBox=$('#items'), bar=$('#selectionBar');
+let selected=null;
+function keyOf(entry) { return entry.dataset.folder || entry.closest('[data-id]').dataset.id; }
+function selectEntry(entry) {
+  selected=entry && selected?.key!==keyOf(entry) ?
+    {key:keyOf(entry),folder:entry.hasAttribute('data-folder')} : null;
+  syncSelection();
+}
+function syncSelection() {
+  const previous=itemsBox.querySelector('.selected');
+  if(previous) {
+    previous.classList.remove('selected');
+    previous.removeAttribute('aria-pressed');
+    previous.querySelector('.check')?.remove();
+  }
+  if(selected) {
+    const entry=selected.folder ?
+      itemsBox.querySelector(`[data-folder="${CSS.escape(selected.key)}"]`) :
+      itemsBox.querySelector(`[data-id="${CSS.escape(selected.key)}"] .entry`);
+    if(!entry)selected=null;
+    else {
+      entry.classList.add('selected');
+      entry.setAttribute('aria-pressed','true');
+      entry.insertAdjacentHTML('beforeend',`<i class="check">${icon('Check',16)}</i>`);
+      bar.querySelector('strong').textContent=selected.folder?pathName(selected.key):byId(selected.key).name;
+    }
+  }
+  bar.hidden=!selected;
+  $('#library').classList.toggle('selecting',!!selected);
+}
+let hold, suppressClick=false;
+function cancelHold() {
+  if(hold)clearTimeout(hold.timer);
+  hold=null;
+}
+function longPress(entry) {
+  cancelHold();
+  if(!entry.isConnected || suppressClick)return;
+  suppressClick=true;
+  if(selected?.key!==keyOf(entry))selectEntry(entry);
+}
+document.addEventListener('pointerdown',e=>{
+  cancelHold();
+  suppressClick=false;
+  const entry=e.target.closest('#items .entry');
+  if(!entry || !e.isPrimary || e.button!==0)return;
+  hold={x:e.clientX,y:e.clientY,id:e.pointerId,timer:setTimeout(()=>longPress(entry),500)};
+},true);
+document.addEventListener('pointermove',e=>{
+  if(hold && (e.pointerId!==hold.id || Math.hypot(e.clientX-hold.x,e.clientY-hold.y)>10))cancelHold();
+});
+for(const event of ['pointerup','pointercancel','scroll'])window.addEventListener(event,cancelHold,true);
+window.addEventListener('blur',cancelHold);
+itemsBox.addEventListener('contextmenu',e=>{
+  const entry=e.target.closest('.entry');
+  if(entry){e.preventDefault(); longPress(entry)}
+});
+itemsBox.addEventListener('click',e=>{
+  if(suppressClick && e.detail) {
+    e.preventDefault();e.stopPropagation();suppressClick=false;
+  }
+},true);
+function editSelected(deleting) {
+  if(!selected)return;
+  const {key,folder:isFolder}=selected;
+  selectEntry(null);
+  // Android supplies its own confirmation UI and requests access to the exact target.
+  if(android)return android.edit(isFolder,key,deleting);
+  previewEdit(isFolder,key,deleting);
+}
+function discardDeleted(key) {
+  discardState(videos.filter(v=>v.id===key || (key.endsWith('/') && v.path.startsWith(key))).map(v=>v.id));
+}
+function discardState(ids) {
+  for(const id of ids)delete state[id];
+  localStorage.setItem('video-state',JSON.stringify(state));
+}
+
+// The browser can change the current preview only. Never imply access to a local file.
+function previewEdit(isFolder,key,deleting) {
+  const target=byId(key);
+  const name=isFolder?pathName(key):target.name;
+  const match=v=>isFolder?v.path.startsWith(key):v.id===key;
+  const suffix=!isFolder && name.lastIndexOf('.')>0 ? name.slice(name.lastIndexOf('.')) : '';
+  const stem=name.slice(0,name.length-suffix.length);
+  const body=deleting?`<p>‘${escapeHtml(name)}’${isFolder?' 폴더의 모든 동영상을':' 파일을'} 미리보기 목록에서 삭제합니다. 기기의 파일은 유지됩니다.</p>`:
+    `<input id="newName" aria-label="새 이름" autocomplete="off" maxlength="255"><p role="alert"></p><small>미리보기에만 적용됩니다.${suffix?' 확장자는 유지됩니다.':''}</small>`;
+  dialog(deleting?'삭제할까요?':'이름 변경',`<form>${body}<div class="confirm">
+    <button type="button" data-action="close">취소</button>
+    <button class="primary" type="submit">${deleting?'삭제':'변경'}</button></div></form>`);
+  const input=$('#newName');
+  if(input){input.value=stem;input.focus();input.select()}
+  $('#panel form').onsubmit=e=>{
+    e.preventDefault();
+    if(deleting) {
+      const removed=videos.filter(match);
+      discardState(removed.map(v=>v.id));
+      for(const v of removed)if(v.src?.startsWith('blob:'))URL.revokeObjectURL(v.src);
+      videos=videos.filter(v=>!match(v));
+    } else {
+      const value=input.value.trim();
+      const error=message=>{ $('#panel [role=alert]').textContent=message;input.focus() };
+      if(!value || /[\\/:*?"<>|\x00-\x1f]/.test(value) || /^\.+$/.test(value) || value.endsWith('.'))
+        return error('사용할 수 없는 이름입니다.');
+      const next=(isFolder?parentPath(key)||'':target.path)+value+(isFolder?'/':suffix);
+      if(videos.some(v=>!match(v) && (isFolder?v.path.startsWith(next):v.path+v.name===next)))
+        return error('같은 이름이 있습니다.');
+      if(isFolder) {
+        for(const v of videos.filter(match)) {
+          v.path=next+v.path.slice(key.length);
+          v.folder=pathName(v.path);
+        }
+      } else target.name=value+suffix;
+    }
+    hidePanel();
+    libraryLoaded(videos,permission);
+    toast(deleting?'목록에서 삭제했습니다':'이름을 변경했습니다');
+  };
+}
+if(android?.takeSettingsChanges) {
+  const pending=android.takeSettingsChanges();
+  if(pending&1)updateSettings('clear',true);
+  if(pending&2)updateSettings('reset',true);
+}
