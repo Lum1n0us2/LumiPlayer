@@ -32,7 +32,12 @@ final class PlaybackMenu extends PlayerSheet {
         this.service=service;
         this.options=options;
         key="bookmarks:"+service.id();
-        for(String value:options.getStringSet(key,Collections.emptySet()))marks.add(Integer.parseInt(value));
+        for(String value:options.getStringSet(key,Collections.emptySet())) {
+            try {
+                int mark=Integer.parseInt(value);
+                if(mark>=0)marks.add(mark);
+            } catch(NumberFormatException ignored) { /* Keep the remaining bookmarks usable. */ }
+        }
         mode=choice("재생 방식",()->choose("재생 방식",MODES,service.mode(),service::mode));
         speed=choice("재생 속도",this::chooseSpeed);
         timer=choice("취침 타이머",this::chooseTimer);

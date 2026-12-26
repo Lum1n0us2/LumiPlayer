@@ -278,7 +278,7 @@ function playerAction(action) {
       video.playbackRate=speed;
       prefs.speeds??={};
       prefs.speeds[current.id]=speed;
-      localStorage.setItem('preferences',JSON.stringify(prefs));
+      writeLocal('preferences',prefs);
     }
   }
   syncButtons();reveal();

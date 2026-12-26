@@ -48,7 +48,7 @@ function changeAspect() {
     prefs.videoModes??={};
     if(mode)prefs.videoModes[current.id]=mode;
     else delete prefs.videoModes[current.id];
-    localStorage.setItem('preferences',JSON.stringify(prefs));
+    writeLocal('preferences',prefs);
     browserFrame.reset();
     browserFrame.render();
   }

@@ -54,7 +54,7 @@ final class VideoDetails {
         Details hit=entries.get(key);
         if(hit==null)return false;
         if(hit.fps>=0)row.put("fps",hit.fps);
-        if(hit.width<=0 || hit.height<=0 || hit.duration<=0)return false;
+        if(hit.width<=0 || hit.height<=0 || !Double.isFinite(hit.duration) || hit.duration<=0)return false;
         row.put("width",hit.width).put("height",hit.height).put("duration",hit.duration);
         return true;
     }

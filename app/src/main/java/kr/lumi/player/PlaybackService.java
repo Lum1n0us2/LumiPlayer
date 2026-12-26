@@ -41,6 +41,7 @@ import java.util.List;
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public final class PlaybackService extends Service {
     interface Listener {
+        boolean screenVisible();
         void track(VideoLibrary.Target item,int start);
         void changed();
         void timerExpired();
@@ -126,10 +127,12 @@ public final class PlaybackService extends Service {
                         prepared=true;
                         renderers.durationUs=duration()*1000L;
                         if(startPosition>0 && startPosition<duration())mp.seekTo(startPosition);
-                        if(foreground) {
-                            if(hasAudio)updateMetadata();
-                            else leaveForeground();
-                        }
+                        // An audio playlist can advance to a silent clip while the screen is off.
+                        if(!hasAudio) {
+                            abandonFocus();
+                            if(listener==null || !listener.screenVisible())startWhenReady=false;
+                            leaveForeground();
+                        } else if(foreground)updateMetadata();
                         if(startWhenReady)play();else changed();
                     } else if(state==Player.STATE_ENDED && !ended) {
                         // Finish dispatching the old item's callbacks before changing tracks.
@@ -298,7 +301,7 @@ public final class PlaybackService extends Service {
         changed();
     }
     void mute(boolean silent) {
-        if(!prepared)return;
+        if(player==null)return;
         muted=silent;
         if(muted) {
             abandonFocus();

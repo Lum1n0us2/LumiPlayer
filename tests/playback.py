@@ -309,6 +309,28 @@ with sync_playwright() as p:
     page.evaluate("prefs.hideDelay=0;reveal()")
     page.wait_for_timeout(3200)
     assert page.evaluate("!paused && !controls.classList.contains('off')")
+    # A late frame-rate update must not split the player and the catalog into two objects.
+    page.evaluate("""
+      window.openId=current.id; window.wasFavorite=!!current.favorite;
+      libraryDelta([{...current,fps:30}],[], 'full');
+      tick(48,90,false,false,openId);
+      playerAction('heart');
+      exitPlayer();
+    """)
+    assert page.evaluate("byId(openId).fps===30 && byId(openId).position===48 && byId(openId).favorite!==wasFavorite")
+    page.evaluate("localStorage.setItem('preferences','{')")
+    page.reload()
+    expect(loc(".folder")).to_have_count(2)
+    assert page.evaluate("videos.some(v=>v.position===48)")
+    page.evaluate("""localStorage.setItem('preferences',JSON.stringify({sort:88,theme:42,folderSort:{'Movies/':{sort:-3}}}));
+                     localStorage.setItem('video-state','null')""")
+    page.reload()
+    loc('[data-folder="Movies/"]').tap()
+    expect(loc(".card")).to_have_count(3)
+    page.evaluate("""Storage.prototype.setItem=()=>{throw new DOMException('full','QuotaExceededError')};
+                     playVideo(byId('2'));tick(12,90,false,false,'2');exitPlayer()""")
+    expect(loc("#player")).to_be_hidden()
+    assert page.evaluate("byId('2').position===12 && sort===0")
     assert not errors, errors
     browser.close()
 server.shutdown()

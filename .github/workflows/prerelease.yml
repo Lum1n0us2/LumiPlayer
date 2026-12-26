@@ -1,4 +1,4 @@
-name: Signed APK prerelease
+name: Signed APK release
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +23,7 @@ jobs:
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -32,7 +32,7 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           fi
-          ./gradlew --no-daemon :app:assembleRelease
+          ./gradlew --no-daemon :app:lintRelease :app:assembleRelease
       - name: Sign and verify
         env:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -53,13 +53,20 @@ jobs:
             --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
           apksigner verify --verbose "$apk"
           aapt dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='kr.lumi.player'" "$RUNNER_TEMP/badging.txt"
           grep -F "versionName='${RELEASE_TAG#v}'" "$RUNNER_TEMP/badging.txt"
+          if [[ "$RELEASE_TAG" == v1.0.0 ]]; then
+            grep -F "versionCode='14'" "$RUNNER_TEMP/badging.txt"
+          fi
           sha256sum "$apk" > "$apk.sha256"
-      - name: Publish prerelease
+      - name: Upload signed release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           apk="LumiPlayer-$RELEASE_TAG.apk"
+          # Leave stable builds unpublished until the signed APK passes the upgrade check.
+          mode=--draft
+          if [[ "$RELEASE_TAG" == v0.* ]]; then mode=--prerelease; fi
           gh release create "$RELEASE_TAG" "$apk" "$apk.sha256" \
-            --verify-tag --prerelease --title "LumiPlayer $RELEASE_TAG" \
+            --verify-tag "$mode" --title "LumiPlayer $RELEASE_TAG" \
             --notes-file RELEASE.md

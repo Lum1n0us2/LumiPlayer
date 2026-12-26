@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -51,13 +52,17 @@ final class CaptionText {
     static int priority(String video,String file) {
         if(video==null || file==null)return -1;
         int ext=video.lastIndexOf('.'),dot=file.lastIndexOf('.');
-        if(dot<1 || !file.substring(0,dot).equalsIgnoreCase(ext>0?video.substring(0,ext):video))return -1;
-        return switch(file.substring(dot+1).toLowerCase(Locale.ROOT)) {
+        if(dot<1)return -1;
+        int rank=switch(file.substring(dot+1).toLowerCase(Locale.ROOT)) {
             case "srt" -> 0;
             case "smi","sami" -> 1;
             case "ass","ssa" -> 2;
             default -> -1;
         };
+        if(rank<0)return -1;
+        String stem=Normalizer.normalize(ext>0?video.substring(0,ext):video,Normalizer.Form.NFC);
+        String caption=Normalizer.normalize(file.substring(0,dot),Normalizer.Form.NFC);
+        return caption.equalsIgnoreCase(stem)?rank:-1;
     }
 
     // A blank SAMI SYNC ends the previous line. Prefer the Korean paragraph in bilingual files.

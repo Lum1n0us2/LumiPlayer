@@ -24,16 +24,43 @@ const title = v => escapeHtml(v.name.replace(/\.[^.]+$/,'') || v.name);
 const ratio = v => Math.min(100,(v.position || 0) * 100/(v.duration||1));
 const videoIndex=new Map();
 const byId = id => videoIndex.get(id);
-const prefs = JSON.parse(localStorage.getItem('preferences')||'{}');
+// An interrupted migration or a full WebView store must not block startup or player exit.
+const record=value=>value!==null && typeof value==='object' && !Array.isArray(value);
+function readLocal(key) {
+  try {
+    const data=JSON.parse(localStorage.getItem(key));
+    if(record(data))return data;
+  } catch {}
+  return {};
+}
+let storageWarning=false;
+function writeLocal(key,data) {
+  try {
+    if(data===undefined)localStorage.removeItem(key);
+    else localStorage.setItem(key,JSON.stringify(data));
+  } catch {
+    if(!storageWarning)toast('저장 공간을 확인해 주세요. 일부 변경 사항을 저장하지 못했습니다.');
+    storageWarning=true;
+  }
+}
+const prefs=readLocal('preferences');
 if(android?.readSettings)Object.assign(prefs,JSON.parse(android.readSettings()));
-const state = JSON.parse(localStorage.getItem('video-state')||'{}');
+if(![0,1,2].includes(prefs.theme))delete prefs.theme;
+for(const key of ['folderSort','display','videoModes','speeds'])if(!record(prefs[key]))delete prefs[key];
+function validOrder(order) {
+  return record(order) && Number.isInteger(order.sort) && order.sort>=0 && order.sort<sorts.length;
+}
+if(!validOrder(prefs))delete prefs.sort;
+if(typeof prefs.ascending!=='boolean')delete prefs.ascending;
+const state=readLocal('video-state');
+for(const id of Object.keys(state))if(!record(state[id]))delete state[id];
 let videos=[], visibleFiles=[], tab=0, folder=null, hero=0, sort=prefs.sort||0, list=!!prefs.list;
 let ascending=prefs.ascending??(sort===1), display={...defaults,...prefs.display};
 let permission='loading', menuVideo, lastFocus, toastTimer;
 function save(v) {
   const {favorite,position,seen}=v;
   state[v.id]={favorite,position,seen};
-  localStorage.setItem('video-state',JSON.stringify(state));
+  writeLocal('video-state',state);
 }
 function applyTheme() {
   const dark=prefs.theme===2 || (!prefs.theme && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -218,8 +245,16 @@ function takeLibraryParts() {
 function indexVideo(v) {
   v.path=v.path??v.folder+'/';
   searchNames.delete(v);
+  Object.assign(v,state[v.id]);
+  // Metadata can arrive after playback starts, before the next progress save.
+  if(current?.id===v.id) {
+    const {favorite,seen,position}=current;
+    current=Object.assign(v,{favorite,seen,position});
+    $('.top b').textContent=v.name;
+  }
+  if(menuVideo?.id===v.id)menuVideo=v;
   videoIndex.set(v.id,v);
-  return Object.assign(v,state[v.id]);
+  return v;
 }
 function libraryLoaded(data,access) {
   permission=access;
@@ -341,6 +376,6 @@ document.addEventListener('click',e=>{
     }
     default: if(current) playerAction(a); return;
   }
-  localStorage.setItem('preferences',JSON.stringify(prefs)); render();
+  writeLocal('preferences',prefs); render();
 });
 window.addEventListener('resize',()=>{if($('#shade').className==='menu'&&!$('#shade').hidden)hidePanel()});

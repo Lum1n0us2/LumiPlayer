@@ -675,6 +675,7 @@ public final class MainActivity extends Activity {
         @Override public void onServiceConnected(ComponentName name,IBinder binder) {
             playback=((PlaybackService.LocalBinder)binder).service();
             playback.observe(new PlaybackService.Listener() {
+                @Override public boolean screenVisible() {return visible;}
                 @Override public void track(VideoLibrary.Target item,int start) {showVideo(item,start);}
                 @Override public void changed() {sync();}
                 @Override public void timerExpired() {
@@ -890,6 +891,7 @@ public final class MainActivity extends Activity {
         if(action.equals("pip")) {enterPip();return;}
         if(playback==null)return;
         if(action.equals("pause")) {playback.pause();return;}
+        if(action.equals("mute")) {playback.mute(value!=0);return;}
         if(action.equals("move")) {playback.move((int)value);return;}
         if(action.equals("options")) {
             if(!playback.ready()) {
@@ -912,7 +914,6 @@ public final class MainActivity extends Activity {
             switch(action) {
                 case "resume": playback.play();break;
                 case "seek": playback.seek((int)value);break;
-                case "mute": playback.mute(value!=0);break;
                 case "speed": playback.setSpeed((float)value);break;
             }
         } catch(IllegalArgumentException | IllegalStateException e){js("toast('이 파일에서는 지원하지 않는 기능입니다')");}

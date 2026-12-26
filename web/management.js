@@ -20,7 +20,7 @@ function refreshSettings() {
   }
   if(section==='catalog' && android?.linkedFolders) {
     const links=JSON.parse(android.linkedFolders());
-    $('#linkedFolders').hidden=!links.length && !prefs.showHidden && prefs.nomedia!==false;
+    $('#linkedFolders').hidden=false;
     $('#linkedPaths').innerHTML=links.map(link=>`<div><span>${escapeHtml(link.path)}</span>
       <button data-action="unlink-folder" data-key="${escapeHtml(link.key)}" aria-label="${escapeHtml(link.path)} 연결 해제">해제</button></div>`).join('');
   }
@@ -34,7 +34,7 @@ function confirmCache() {
     <div class="confirm"><button data-action="close">취소</button><button class="primary" data-action="empty-cache">비우기</button></div>`);
 }
 function saveSettings(filterChanged=false) {
-  localStorage.setItem('preferences',JSON.stringify(prefs));
+  writeLocal('preferences',prefs);
   android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden,!!prefs.backgroundAudio,
     !!prefs.autoResume,prefs.autoNext!==false,hideDelay());
   refreshSettings();
@@ -100,15 +100,15 @@ function updateSettings(option,fromNative=false) {
       // Preview media has pre-filled resume points. Keep them cleared on reload.
       if(!android)state[v.id]={favorite:v.favorite,position:0,seen:0};
     }
-    localStorage.setItem('video-state',JSON.stringify(state));
-    localStorage.removeItem('search-history');
+    writeLocal('video-state',state);
+    writeLocal('search-history');
     $('#search').value='';
     $('#searchBox').hidden=true;
     hero=0;
   } else {
     const rates=needsRates();
     for(const key of Object.keys(prefs))delete prefs[key];
-    localStorage.removeItem('preferences');
+    writeLocal('preferences');
     sort=0;
     list=ascending=false;
     display={...defaults};
@@ -206,9 +206,9 @@ function discardState(ids) {
       delete prefs.videoModes?.[id];
       delete prefs.speeds?.[id];
     }
-    localStorage.setItem('preferences',JSON.stringify(prefs));
+    writeLocal('preferences',prefs);
   }
-  localStorage.setItem('video-state',JSON.stringify(state));
+  writeLocal('video-state',state);
 }
 
 // The browser can change the current preview only. Never imply access to a local file.

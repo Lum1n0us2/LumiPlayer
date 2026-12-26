@@ -30,6 +30,10 @@ public final class CaptionTextChecks {
         assert CaptionText.samiToSrt("no sync here").isEmpty();
         assert CaptionText.priority("ep.01.mkv","EP.01.SRT")==0;
         assert CaptionText.priority("여름.mp4","여름.smi")==1;
+        String decomposed=java.text.Normalizer.normalize("여름",java.text.Normalizer.Form.NFD);
+        assert CaptionText.priority("여름.mp4",decomposed+".srt")==0;
+        assert CaptionText.priority(decomposed+".mkv","여름.ASS")==2;
+        assert CaptionText.priority("여름2.mp4",decomposed+".srt")==-1;
         assert CaptionText.priority("movie.mov","movie.ass")==2;
         assert CaptionText.priority("movie.mp4","movie.mp4.srt")==-1;
         assert CaptionText.priority("movie.mp4","movie.jpg")==-1;

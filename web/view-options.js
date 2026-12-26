@@ -134,7 +134,8 @@ function updateRates(oldRates,oldFolder=folder) {
 function setFolder(path) {
   const oldRates=needsRates(),oldFolder=folder;
   folder=path;
-  const order=(path && prefs.folderSort?.[path]) || prefs;
+  const local=path && prefs.folderSort?.[path];
+  const order=validOrder(local)?local:prefs;
   sort=order.sort||0;
   ascending=order.ascending??(sort===1);
   updateRates(oldRates,oldFolder);
@@ -146,7 +147,7 @@ function moveFolderSort(from,to) {
     if(to)prefs.folderSort[to+key.slice(from.length)]=value;
     delete prefs.folderSort[key];
   }
-  localStorage.setItem('preferences',JSON.stringify(prefs));
+  writeLocal('preferences',prefs);
 }
 function applyOptions() {
   const oldRates=needsRates(),oldFolder=folder;

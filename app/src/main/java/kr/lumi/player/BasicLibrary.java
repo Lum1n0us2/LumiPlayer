@@ -196,6 +196,7 @@ final class BasicLibrary extends LinearLayout {
         boolean opening=search.getVisibility()!=VISIBLE;
         searchButton.setText(opening?"닫기":"검색");
         search.setVisibility(opening?VISIBLE:GONE);
+        removeCallbacks(filterRows);
         InputMethodManager keyboard=owner.getSystemService(InputMethodManager.class);
         if(opening) {
             select(null);
@@ -268,9 +269,12 @@ final class BasicLibrary extends LinearLayout {
                 if(g==null) {
                     g=new JSONObject().put("group",child).put("path",child)
                             .put("name",path.substring(directory.length(),end))
-                            .put("id",item.optString("id")).put("modified",item.optLong("modified"));
+                            .put("id",item.optString("id")).put("representative",item);
                     groups.put(child,g);
+                } else if(preferForFolder(item,g.getJSONObject("representative"))) {
+                    g.put("representative",item).put("id",item.optString("id"));
                 }
+                g.put("modified",Math.max(g.optLong("modified"),item.optLong("modified")));
                 g.put("count",g.optInt("count")+1).put("size",g.optLong("size")+item.optLong("size"))
                         .put("duration",g.optDouble("duration",0)+item.optDouble("duration",0));
             } catch(org.json.JSONException e) {throw new IllegalStateException(e);}
@@ -334,7 +338,7 @@ final class BasicLibrary extends LinearLayout {
                     "backgroundAudio",options.getBoolean("backgroundAudio",false));
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 0.0.13 (v13)",null,null);
+            addSetting("버전 기록","LumiPlayer 1.0.0 (v14)",null,null);
         } else {
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
             addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
@@ -347,12 +351,10 @@ final class BasicLibrary extends LinearLayout {
             cacheLabel=(TextView)((LinearLayout)clearCache.getChildAt(0)).getChildAt(1);
             owner.thumbnailInfo(false);
             JSONArray folders=library.linked.links();
-            if(hidden || !respect || folders.length()>0) {
-                addSetting("폴더 연결","Android가 목록에 제공하지 않는 영상은 해당 폴더를 연결해 불러올 수 있습니다.","＋",owner::linkFolder);
-                for(int i=0;i<folders.length();i++) {
-                    JSONObject f=folders.optJSONObject(i);
-                    addSetting(f.optString("path"),null,"해제",()->owner.unlinkFolder(f.optString("key")));
-                }
+            addSetting("폴더 연결","목록에 없는 영상이나 같은 이름의 자막을 찾을 폴더를 선택하세요.","＋",owner::linkFolder);
+            for(int i=0;i<folders.length();i++) {
+                JSONObject f=folders.optJSONObject(i);
+                addSetting(f.optString("path"),null,"해제",()->owner.unlinkFolder(f.optString("key")));
             }
         }
     }
@@ -470,14 +472,17 @@ final class BasicLibrary extends LinearLayout {
                     updateOptions(options,clear);
                     // Apply the change to the bundled UI if the device upgrades WebView later.
                     options.edit().putInt("webChanges",options.getInt("webChanges",0)|(clear?1:2)).apply();
-                    if(clear)sortRows();
+                    if(clear) {
+                        if(search.getVisibility()==VISIBLE)toggleSearch();
+                        else populate();
+                    }
                     else {
                         applyTheme();
                         boolean wasRates=needsRates();
                         sort=0;
                         ascending=false;
                         if(wasRates)setRates.accept(false,"");
-                        sortRows();
+                        populate();
                         refresh.run();
                     }
                     Toast.makeText(getContext(),clear?"사용 기록을 삭제했습니다":"설정을 초기화했습니다",Toast.LENGTH_SHORT).show();
@@ -523,7 +528,7 @@ final class BasicLibrary extends LinearLayout {
     void markPlayed(String id,boolean complete) {
         options.edit().putLong("seen:"+id,System.currentTimeMillis())
                 .putInt("status:"+id,complete?3:2).apply();
-        if(sort==4 || sort==5)sortRows();
+        if(sort==4 || sort==5)populate();
     }
 
     private void chooseSort() {
@@ -541,12 +546,13 @@ final class BasicLibrary extends LinearLayout {
         ascending=asc;
         if(directory.isEmpty())options.edit().putInt("sort",sort).putBoolean("ascending",ascending).apply();
         else options.edit().putInt("folderSort:"+directory,(sort+1)*(ascending?1:-1)).apply();
-        sortRows();
+        populate();
         list.setSelection(0);
         if(wasRates!=needsRates())setRates.accept(needsRates(),directory);
     }
 
     private String label(JSONObject v) {
+        if(sort==9 && v.has("group"))v=v.optJSONObject("representative");
         String name=v.optString("name");
         if(sort==7)return v.optString("path",v.optString("folder")+"/");
         if(sort==9)return name.contains(".")?name.substring(name.lastIndexOf('.')+1):v.optString("mime");
@@ -554,6 +560,7 @@ final class BasicLibrary extends LinearLayout {
     }
 
     private double value(JSONObject v) {
+        if((sort==4 || sort==5 || sort==6 || sort==8) && v.has("group"))v=v.optJSONObject("representative");
         switch(sort) {
             case 2:return v.optLong("size");
             case 3:return v.optDouble("duration",0);
@@ -563,6 +570,20 @@ final class BasicLibrary extends LinearLayout {
             case 8:return v.optInt("fps");
             default:return v.optLong("modified");
         }
+    }
+
+    // Folder status follows its most recently played file. Resolution, FPS and type
+    // use the first matching file in the requested order, with missing values last.
+    private boolean preferForFolder(JSONObject item,JSONObject shown) {
+        if(sort==4 || sort==5)return options.getLong("seen:"+item.optString("id"),0)>
+                options.getLong("seen:"+shown.optString("id"),0);
+        if(sort==9) {
+            int cmp=collator.compare(label(item),label(shown));
+            return ascending?cmp<0:cmp>0;
+        }
+        if(sort!=6 && sort!=8)return false;
+        double candidate=value(item),current=value(shown);
+        return candidate>0 && (current==0 || (ascending?candidate<current:candidate>current));
     }
 
     private void sortRows() {
