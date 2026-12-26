@@ -120,7 +120,8 @@ video{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);object-f
   #controls #resetZoom,#controls #aspect{padding-inline:3px}
 }
 .bottom{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding-bottom:max(12px,env(safe-area-inset-bottom));font-variant-numeric:tabular-nums}
-#clock{grid-area:2/1;font-size:14px;margin-left:6px;white-space:nowrap}
+#touchLock{grid-area:2/1;justify-self:start}
+#clock{grid-area:2/1;font-size:14px;margin-left:52px;white-space:nowrap}
 .strip{grid-area:2/3;justify-self:end;margin-right:46px}
 #pip{grid-area:2/3;justify-self:end}
 #pip svg{width:24px;height:24px}
@@ -135,13 +136,22 @@ video{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);object-f
 #toggle{width:52px;height:52px;border-radius:50%;background:var(--blue);color:white}
 #toggle svg{width:28px;height:28px}
 #scrubTime{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:301;pointer-events:none;background:#101218e0;padding:8px 16px;border-radius:8px;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+#levelMeter,#fast,#unlock{position:absolute;left:50%;z-index:302;background:#101218e8;color:white;display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;white-space:nowrap}
+#levelMeter,#fast{top:50%;transform:translate(-50%,-50%);pointer-events:none;border-radius:8px;padding:12px 16px}
+#levelMeter span{display:flex;align-items:center;gap:8px}
+#levelMeter i{width:min(24vw,112px);height:5px;border-radius:4px;background:linear-gradient(to right,#78b6ff var(--level),#ffffff42 var(--level))}
+#levelMeter b{min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+#fast{gap:7px;top:28%;border-radius:24px;padding:8px 15px}
+#fast svg{fill:currentColor;width:19px}
+#unlock{bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);border:1px solid #ffffff50;border-radius:24px;padding:0 18px;min-height:48px}
+#unlock:active{transform:translate(-50%,1px)}
 @media(max-width:599px){
   .bottom{padding-top:0;grid-template-rows:auto auto auto}
-  #clock{grid-area:1/1/2/-1;font-size:13px;justify-self:start}
+  #clock{grid-area:1/1/2/-1;margin-left:6px;font-size:13px;justify-self:start}
   .strip{grid-area:1/1/2/-1;margin:0}
   #seek{grid-row:2}
   .transport{grid-row:3}
-  #pip{grid-row:3}
+  #touchLock,#pip{grid-row:3}
 }
 @media(max-height:360px){
   .top,.bottom{padding-block:0 4px}

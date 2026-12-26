@@ -53,7 +53,8 @@ public final class PlaybackService extends Service {
     private String id,title;
     private boolean prepared,ended,foreground,hasAudio,background,muted,focused;
     private int pendingSeek=-1;
-    private float speed=1f;
+    private float speed=1f,appliedSpeed=1f;
+    private boolean boosting;
 
     @Override public IBinder onBind(Intent intent) {return new LocalBinder();}
     void observe(Listener callback) {listener=callback;}
@@ -93,6 +94,7 @@ public final class PlaybackService extends Service {
         });
         mp.setOnCompletionListener(p->{
             if(p!=player)return;
+            boosting=false;
             ended=true;
             pendingSeek=-1;
             abandonFocus();
@@ -122,10 +124,11 @@ public final class PlaybackService extends Service {
             return;
         }
         player.start();
-        if(speed!=1f)setSpeed(speed);
+        applySpeed(boosting?2f:speed);
         changed();
     }
     void pause() {
+        boosting=false;
         if(playing())player.pause();
         abandonFocus();
         changed();
@@ -153,16 +156,29 @@ public final class PlaybackService extends Service {
         changed();
     }
     void setSpeed(float value) {
-        boolean running=playing();
+        if(!boosting && playing() && !applySpeed(value))return;
+        speed=value;
+        changed();
+    }
+    boolean boost(boolean enable) {
+        if(enable==boosting)return true;
+        if(enable && !playing())return false;
+        if(playing() && !applySpeed(enable?2f:speed))return false;
+        boosting=enable;
+        changed();
+        return true;
+    }
+    private boolean applySpeed(float value) {
+        if(value==appliedSpeed)return true;
+        // setPlaybackParams would start a paused player. Defer updates until play().
         try {
             player.setPlaybackParams(player.getPlaybackParams().setSpeed(value));
-            if(!running)player.pause();
-            speed=value;
+            appliedSpeed=value;
+            return true;
         } catch(IllegalArgumentException | IllegalStateException e) {
-            speed=1f;
             Toast.makeText(this,"이 파일에서는 재생 속도를 변경할 수 없습니다",Toast.LENGTH_SHORT).show();
+            return false;
         }
-        changed();
     }
     private boolean requestFocus() {
         if(focused)return true;
@@ -191,7 +207,7 @@ public final class PlaybackService extends Service {
                 |PlaybackState.ACTION_SEEK_TO|PlaybackState.ACTION_STOP;
         session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
                 .addCustomAction(STOP,"재생 종료",R.drawable.stop)
-                .setState(running?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,position(),running?speed:0f)
+                .setState(running?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,position(),running?appliedSpeed:0f)
                 .build());
         getSystemService(NotificationManager.class).notify(NOTIFICATION,notification());
     }
@@ -276,6 +292,8 @@ public final class PlaybackService extends Service {
         id=null;
         pendingSeek=-1;
         prepared=ended=hasAudio=false;
+        boosting=false;
+        appliedSpeed=1f;
         if(old!=null)old.release();
     }
     @Override public void onDestroy() {

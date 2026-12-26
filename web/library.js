@@ -167,7 +167,8 @@ function navigate(i) {
   render(); window.scrollTo(0,0);
 }
 function back() {
-  if(!$('#shade').hidden) hidePanel();
+  if(current && touchLocked)setTouchLock(false);
+  else if(!$('#shade').hidden) hidePanel();
   else if(current && full)playerAction("fullscreen");
   else if(current)exitPlayer();
   else if(!$('#settingsPage').hidden) closeSettings();

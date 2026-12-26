@@ -30,6 +30,10 @@ with sync_playwright() as p:
         window.Lumi={
           initialize(){libraryLoaded(rows,'full')}, theme(){},
           play(id,ms){calls.push(['play',id,ms]);tick(ms/1000,90,false,false,id)},
+          level(id,volume,distance,first){
+            calls.push(['level',id,volume,distance,first]);
+            levelChanged(id,volume,Math.round(Math.min(100,Math.max(0,50+distance*100/.6))));
+          },
           transform(id,factor,x,y,nextX,nextY){
             calls.push(['transform',id,factor,x,y,nextX,nextY]);
             displayChanged(id,displayMode,rotationLocked,200,true,true);
@@ -66,7 +70,8 @@ with sync_playwright() as p:
             const prev=box('[data-action=previous-video]'), play=box('#toggle');
             const next=box('[data-action=next-video]'), pip=box('#pip');
             return Math.abs(play.x+play.width/2-innerWidth/2)<1 && play.top>=box('#seek').bottom
-              && prev.right<=play.left && play.right<=next.left && next.right<=pip.left
+              && box('#touchLock').right<=prev.left && prev.right<=play.left && play.right<=next.left && next.right<=pip.left
+              && (innerWidth<600 || box('#touchLock').right<=box('#clock').left)
               && (innerWidth<600 || (next.right<=box('.strip').left
                   && box('.strip').right<=pip.left && box('.bottom').height<=104))
               && pip.right<=innerWidth && pip.bottom<=innerHeight && box('.top').bottom<innerHeight/2
@@ -118,9 +123,51 @@ with sync_playwright() as p:
     assert command() == ["seek", 0]
     touch("touchStart", 180)
     touch("touchMove", 181, 120)
+    expect(loc("#levelMeter")).to_contain_text("음량")
+    assert command()[:3] == ["level", "2", True] and command()[3] > 0 and command()[4]
     touch("touchEnd")
     page.wait_for_timeout(350)
     assert page.evaluate("current.position") == 0
+    touch("touchStart", 80)
+    touch("touchMove", 70, 420)
+    assert command()[:3] == ["level", "2", False] and command()[3] < 0 and command()[4]
+    touch("touchMove", 260, 470)
+    assert command()[:3] == ["level", "2", False] and not command()[4]
+    expect(loc("#levelMeter")).to_contain_text("밝기")
+    touch("touchCancel")
+    expect(loc("#levelMeter")).to_be_hidden()
+
+    # Releasing a hold on the left must not produce a tap, a seek or a permanent speed change.
+    for end in ["touchEnd", "touchCancel"]:
+        touch("touchStart", 60)
+        expect(loc("#fast")).to_be_visible()
+        assert command() == ["boost", 1]
+        touch(end)
+        page.wait_for_timeout(350)
+        expect(loc("#fast")).to_be_hidden()
+        assert command() == ["boost", 0]
+    page.evaluate("reveal()")
+    press("lock")
+    expect(loc("#controls")).to_be_hidden()
+    assert command() == ["touchLock", 1]
+    count = page.evaluate("calls.length")
+    tap(35, 345)
+    tap(35, 345)
+    touch("touchStart", 250)
+    touch("touchMove", 245, 125)
+    touch("touchEnd")
+    touch("touchStart", 40)
+    touch("touchMove", 270)
+    touch("touchEnd")
+    touch("touchStart", 120)
+    page.wait_for_timeout(650)
+    touch("touchEnd")
+    assert page.evaluate("calls.length") == count
+    expect(loc("#unlock")).to_be_hidden(timeout=4000)
+    tap(220, 330)
+    press("unlock")
+    expect(loc("#controls")).to_be_visible()
+    assert command() == ["touchLock", 0]
 
     # Only video-relative coordinates should cross the WebView bridge.
     cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
@@ -129,6 +176,14 @@ with sync_playwright() as p:
         {"x": 60, "y": 370, "id": 1}, {"x": 300, "y": 370, "id": 2}]})
     touch("touchEnd")
     expect(loc("#resetZoom")).to_contain_text("200%")
+    touch("touchStart", 35)
+    touch("touchMove", 35, 195)
+    touch("touchEnd")
+    assert command()[:3] == ["level", "2", False]
+    touch("touchStart", 180)
+    touch("touchMove", 180, 195)
+    touch("touchEnd")
+    assert command()[0] == "transform"
     touch("touchStart", 90)
     touch("touchMove", 270)
     touch("touchEnd")
@@ -152,6 +207,9 @@ with sync_playwright() as p:
     press("fullscreen")
     assert command() == ["fullscreen", 1]
     expect(loc("#expand")).to_have_attribute("aria-label", "전체 화면 종료")
+    press("lock")
+    page.keyboard.press("Escape")
+    assert command() == ["touchLock", 0] and page.evaluate("full && !touchLocked")
     page.set_viewport_size({"width": 740, "height": 360})
     press("next-video")
     assert page.evaluate("full && current.id==='3'")

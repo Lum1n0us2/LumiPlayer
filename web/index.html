@@ -66,7 +66,7 @@
         <span>설정 초기화<small>모든 설정을 기본값으로 되돌립니다.</small></span>
       </button>
       <div class="setting" data-icon="Info">
-        <span>버전 기록<small>LumiPlayer 0.0.8 (v8)</small></span>
+        <span>버전 기록<small>LumiPlayer 0.0.9 (v9)</small></span>
       </div>
     </div>
     <div id="settingsCatalog" hidden>
@@ -98,6 +98,7 @@
 <button data-action="heart" aria-label="즐겨찾기"></button>
 </div>
 <div class="bottom">
+<button data-action="lock" id="touchLock" data-icon="Lock" aria-label="터치 잠금" title="터치 잠금"></button>
 <span id="clock"></span>
 <div class="strip">
 <button data-action="speed" id="speed" aria-label="재생 속도">1×</button>
@@ -114,6 +115,9 @@
 </div>
 </div>
 <output id="scrubTime" hidden></output>
+<output id="levelMeter" hidden><span></span><i></i><b></b></output>
+<output id="fast" hidden data-icon="FastForward">2배속</output>
+<button data-action="unlock" id="unlock" aria-label="터치 잠금 해제" data-icon="Lock" hidden>잠금 해제</button>
 </section>
 <div id="shade" hidden><div id="panel" tabindex="-1" role="dialog" aria-modal="true"></div></div>
 <div id="toast" role="status" hidden></div>

@@ -1,4 +1,4 @@
-"""Check actual MP4 dimensions, multi-touch, track changes and saved display settings."""
+"""Check actual MP4 playback, speed holds, touch controls and per-video display settings."""
 import os
 import shutil
 import subprocess
@@ -58,7 +58,46 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
 
     loc("#file").set_input_files(clips)
     open_paused("wide")
+    # A hold while paused should neither start playback nor trigger a side tap.
+    paused_at = page.evaluate("video.currentTime")
+    touch("touchStart", (90, 175))
+    page.wait_for_timeout(650)
+    touch("touchEnd")
+    page.wait_for_timeout(350)
+    assert page.evaluate("video.paused && video.currentTime") == paused_at
+    press("speed")
+    press("toggle")
+    page.wait_for_function("!paused && video.playbackRate===1.25")
+    for end in ["touchEnd", "touchCancel", "blur"]:
+        touch("touchStart", (610, 170))
+        page.wait_for_function("video.playbackRate===2")
+        expect(loc("#fast")).to_be_visible()
+        if end == "blur":
+            page.evaluate("window.dispatchEvent(new Event('blur'))")
+            touch("touchEnd")
+        else:
+            touch(end)
+        assert page.evaluate("video.playbackRate===1.25 && !video.paused && video.currentTime<10")
+        expect(loc("#fast")).to_be_hidden()
+    page.evaluate("reveal()")
+    press("toggle")
+    page.wait_for_function("paused")
     position = page.evaluate("video.currentTime")
+    touch("touchStart", (110, 120))
+    touch("touchMove", (110, 228))
+    expect(loc("#levelMeter")).to_contain_text("밝기50%")
+    touch("touchEnd")
+    assert page.evaluate("brightness===.5 && video.volume===1")
+    touch("touchStart", (580, 120))
+    touch("touchMove", (580, 174))
+    expect(loc("#levelMeter")).to_contain_text("음량75%")
+    touch("touchEnd")
+    assert page.evaluate("brightness===.5 && video.volume===.75")
+    press("lock")
+    pinch(50, 100)
+    frame(640, 360, 40, 0)
+    assert page.evaluate("video.paused && video.currentTime") == position
+    press("unlock")
     frame(640, 360, 40, 0)
     press("aspect")
     frame(720, 405, 0, -22.5)
@@ -88,6 +127,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     frame(720, 405)
     press("exit")
     open_paused("tall")
+    assert page.evaluate("brightness===1 && !video.style.filter && !touchLocked")
     frame(202.5, 360)
     page.set_viewport_size({"width": 360, "height": 720})
     page.wait_for_function("player.clientHeight===720 && browserFrame.height===640")
@@ -116,4 +156,4 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     assert not errors, errors
     browser.close()
 server.shutdown()
-print("Four display modes, multi-touch, pan bounds and saved per-video settings passed.")
+print("Speed restores, levels, touch lock, display modes, pinch, pan and per-video settings passed.")

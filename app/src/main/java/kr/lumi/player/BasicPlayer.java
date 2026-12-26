@@ -2,6 +2,7 @@ package kr.lumi.player;
 
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.view.GestureDetector;
@@ -24,7 +25,7 @@ final class BasicPlayer extends FrameLayout {
     private final MainActivity owner;
     private final List<String> order;
     private final LinearLayout top,bottom;
-    private final TextView title,clock,preview,aspect,resetZoom;
+    private final TextView title,clock,preview,aspect,resetZoom,unlock;
     private final ImageButton previous,toggle,next,back,expand,rotation;
     private boolean fullscreen,locked,pinch,panning;
     private int mode;
@@ -33,8 +34,10 @@ final class BasicPlayer extends FrameLayout {
     private final GestureDetector detector;
     private int index,origin,target,position,duration;
     private boolean playing,tracking,scrubbing,vertical;
+    private boolean touchLocked,holding,panStarted;
     private final Runnable hide=()->showBars(false);
     private final Runnable hidePreview=this::clearPreview;
+    private final Runnable hideUnlock=this::concealUnlock;
 
     BasicPlayer(MainActivity owner,List<String> order) {
         super(owner);
@@ -121,6 +124,8 @@ final class BasicPlayer extends FrameLayout {
         center.addView(toggle,dp(52),dp(52));
         center.addView(next,dp(64),dp(48));
         row.addView(center,new LayoutParams(-2,-1,Gravity.CENTER));
+        row.addView(button("터치 잠금",R.drawable.touch_lock,()->owner.command("touchLock",1)),
+                new LayoutParams(dp(48),dp(48),Gravity.START|Gravity.CENTER_VERTICAL));
         row.addView(button("화면 속 화면 (PiP)",R.drawable.picture_in_picture,()->owner.command("pip",0)),
                 new LayoutParams(dp(48),dp(48),Gravity.END|Gravity.CENTER_VERTICAL));
         bottom.addView(row,-1,dp(52));
@@ -134,8 +139,23 @@ final class BasicPlayer extends FrameLayout {
         preview.setBackground(box);
         preview.setVisibility(GONE);
         addView(preview,new LayoutParams(-2,-2,Gravity.CENTER));
+        unlock=label(15);
+        unlock.setText("잠금 해제");
+        unlock.setContentDescription("터치 잠금 해제");
+        unlock.setGravity(Gravity.CENTER);
+        unlock.setCompoundDrawablesWithIntrinsicBounds(R.drawable.touch_lock,0,0,0);
+        unlock.setCompoundDrawablePadding(dp(8));
+        unlock.setPadding(dp(16),0,dp(16),0);
+        GradientDrawable background=new GradientDrawable();
+        background.setColor(0xe0101218);
+        background.setCornerRadius(dp(24));
+        unlock.setBackground(background);
+        unlock.setVisibility(GONE);
+        unlock.setOnClickListener(v->owner.command("touchLock",0));
+        LayoutParams unlockParams=new LayoutParams(-2,dp(48),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        unlockParams.bottomMargin=dp(24);
+        addView(unlock,unlockParams);
         detector=new GestureDetector(owner,new Gestures());
-        detector.setIsLongpressEnabled(false);
     }
 
     void display(int mode,boolean locked,int percent,boolean adjusted) {
@@ -160,6 +180,7 @@ final class BasicPlayer extends FrameLayout {
         reveal();
     }
     void track(String id,String name) {
+        cancelInput();
         index=order.indexOf(id);
         title.setText(name);
         previous.setEnabled(index>0);
@@ -180,6 +201,7 @@ final class BasicPlayer extends FrameLayout {
         reveal();
     }
     void sync(boolean active,int value,int length) {
+        if(!active && holding)endHold();
         duration=Math.max(0,length);
         position=Math.max(0,value);
         if(!tracking && !scrubbing)showTime(position);
@@ -217,39 +239,100 @@ final class BasicPlayer extends FrameLayout {
     void reveal() {showBars(true);}
     private void showBars(boolean show) {
         removeCallbacks(hide);
+        if(touchLocked) {
+            if(show)showUnlock();
+            show=false;
+        }
         top.setVisibility(show?VISIBLE:GONE);
         bottom.setVisibility(show?VISIBLE:GONE);
         if(show && playing && !tracking && !scrubbing)postDelayed(hide,3100);
+    }
+
+    void setTouchLocked(boolean locked) {
+        touchLocked=locked;
+        setContentDescription(locked?"잠금 해제 버튼 표시":"재생 조작 버튼 표시 또는 숨기기");
+        concealUnlock();
+        reveal();
+    }
+    private void showUnlock() {
+        removeCallbacks(hideUnlock);
+        unlock.setVisibility(VISIBLE);
+        postDelayed(hideUnlock,3000);
+    }
+    private void concealUnlock() {
+        removeCallbacks(hideUnlock);
+        unlock.setVisibility(GONE);
+    }
+    private void showGesture(String text) {
+        removeCallbacks(hidePreview);
+        preview.setText(text);
+        preview.setVisibility(VISIBLE);
+    }
+    void showLevel(boolean volume,int percent) {
+        showGesture(percent<0?"음량 조절 불가":(volume?"음량  ":"밝기  ")+percent+"%");
+    }
+    private void endHold() {
+        if(!holding)return;
+        holding=false;
+        owner.holdSpeed(false);
+        clearPreview();
+    }
+    void cancelInput() {
+        endHold();
+        long now=SystemClock.uptimeMillis();
+        MotionEvent cancel=MotionEvent.obtain(now,now,MotionEvent.ACTION_CANCEL,0,0,0);
+        detector.onTouchEvent(cancel);
+        cancel.recycle();
+        pinch=vertical=scrubbing=panning=tracking=false;
+        removeCallbacks(hidePreview);
+        clearPreview();
+        showTime(position);
+    }
+    @Override protected void onDetachedFromWindow() {
+        cancelInput();
+        removeCallbacks(hide);
+        removeCallbacks(hideUnlock);
+        super.onDetachedFromWindow();
     }
 
     private final class Gestures extends GestureDetector.SimpleOnGestureListener {
         @Override public boolean onDown(MotionEvent e) {
             origin=position;
             panning=owner.canPan();
+            panStarted=false;
             vertical=scrubbing=false;
             return true;
         }
         @Override public boolean onSingleTapConfirmed(MotionEvent e) {
-            if(!isShown())return false;
+            if(!isShown() || touchLocked)return false;
             float x=e.getX()/getWidth();
             if(x<1f/3 || x>2f/3)seek(clamp(position+(x<.5f?-10000:10000)));
             else performClick();
             return true;
         }
         @Override public boolean onDoubleTap(MotionEvent e) {
-            if(isShown())togglePlayback();
+            if(isShown() && !touchLocked)togglePlayback();
             return true;
         }
+        @Override public void onLongPress(MotionEvent event) {
+            if(!isShown() || !playing || touchLocked || pinch || scrubbing || vertical)return;
+            holding=owner.holdSpeed(true);
+            if(holding)showGesture("2×  배속 재생");
+        }
         @Override public boolean onScroll(MotionEvent start,MotionEvent e,float dx,float dy) {
-            if(start==null || vertical || e.getPointerCount()!=1)return false;
-            if(panning) {
-                owner.transform(BasicPlayer.this,1,e.getX()+dx,e.getY()+dy,e.getX(),e.getY());
+            if(start==null || holding || e.getPointerCount()!=1)return false;
+            float distance=e.getX()-start.getX(),rise=start.getY()-e.getY();
+            float side=start.getX()/getWidth();
+            if(vertical || (!scrubbing && !panStarted && Math.abs(rise)>Math.abs(distance)
+                    && (!panning || side<.25f || side>.75f))) {
+                owner.adjustLevel(side>=.5f,rise/getHeight(),!vertical);
+                vertical=true;
                 return true;
             }
-            float distance=e.getX()-start.getX();
-            if(!scrubbing && Math.abs(distance)<=Math.abs(e.getY()-start.getY())) {
-                vertical=true;
-                return false;
+            if(panning) {
+                panStarted=true;
+                owner.transform(BasicPlayer.this,1,e.getX()+dx,e.getY()+dy,e.getX(),e.getY());
+                return true;
             }
             scrubbing=true;
             target=clamp(origin+Math.round(distance/getWidth()*Math.min(120000,duration)));
@@ -262,22 +345,21 @@ final class BasicPlayer extends FrameLayout {
     }
     @Override public boolean performClick() {
         super.performClick();
-        showBars(top.getVisibility()!=VISIBLE);
+        if(touchLocked)showUnlock();
+        else showBars(top.getVisibility()!=VISIBLE);
         return true;
     }
     // Single taps call performClick from onSingleTapConfirmed, after the double-tap timeout.
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action=event.getActionMasked();
+        if(touchLocked) {
+            if(action==MotionEvent.ACTION_DOWN)showUnlock();
+            return true;
+        }
         if(action==MotionEvent.ACTION_POINTER_DOWN && !pinch) {
-            MotionEvent cancel=MotionEvent.obtain(event);
-            cancel.setAction(MotionEvent.ACTION_CANCEL);
-            detector.onTouchEvent(cancel);
-            cancel.recycle();
+            cancelInput();
             pinch=true;
-            scrubbing=false;
-            clearPreview();
-            showTime(position);
         }
         if(pinch) {
             if(event.getPointerCount()==2 &&
@@ -293,6 +375,13 @@ final class BasicPlayer extends FrameLayout {
             return true;
         }
         detector.onTouchEvent(event);
+        if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
+            endHold();
+            if(vertical) {
+                vertical=false;
+                postDelayed(hidePreview,650);
+            }
+        }
         if(scrubbing) {
             switch(event.getActionMasked()) {
                 case MotionEvent.ACTION_UP:

@@ -61,7 +61,8 @@ public final class MainActivity extends Activity {
     private String videoId;
     private int startPosition,previousOrientation;
     private boolean visible,bound,completed;
-    private boolean rotationLocked;
+    private boolean rotationLocked,touchLocked;
+    private PlayerLevels levels;
     private String lastDisplay;
     private PlaybackService playback;
     private boolean enteringPip,muted;
@@ -396,6 +397,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void theme(boolean value){ui.post(()->{dark=value;systemBars();});}
         @JavascriptInterface public void play(String id,int position){ui.post(()->startVideo(id,position));}
         @JavascriptInterface public void control(String action,double value){ui.post(()->command(action,value));}
+        @JavascriptInterface public void level(String id,boolean volume,double distance,boolean first) {
+            ui.post(()->{
+                if(videoId!=null && videoId.equals(id))adjustLevel(volume,distance,first);
+            });
+        }
         @JavascriptInterface public void transform(String id,double factor,double x,double y,double nextX,double nextY) {
             ui.post(()->{
                 if(browser!=null && video!=null && videoId.equals(id))
@@ -416,6 +422,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(Configuration next) {
         super.onConfigurationChanged(next);
+        cancelInput();
         if(basic!=null)basic.applyTheme();
         else systemBars();
     }
@@ -469,8 +476,35 @@ public final class MainActivity extends Activity {
     }
     boolean canPan() {return video!=null && video.frame.canPan();}
 
+    void adjustLevel(boolean volume,double distance,boolean first) {
+        if(video==null || !active || touchLocked || !Double.isFinite(distance))return;
+        if(levels==null)levels=new PlayerLevels(this);
+        int percent=levels.adjust(volume,distance,first);
+        if(controller!=null)controller.showLevel(volume,percent);
+        else js("levelChanged("+JSONObject.quote(videoId)+","+volume+","+percent+")");
+    }
+
+    private void setTouchLocked(boolean locked) {
+        if(locked==touchLocked)return;
+        cancelInput();
+        touchLocked=locked;
+        if(controller!=null)controller.setTouchLocked(locked);
+        else js("touchLockChanged("+JSONObject.quote(videoId)+","+locked+")");
+    }
+
+    boolean holdSpeed(boolean enable) {
+        if(enable && (!active || touchLocked || video==null))return false;
+        return playback!=null && playback.ready() && playback.boost(enable);
+    }
+    private void cancelInput() {
+        if(video==null)return;
+        holdSpeed(false);
+        if(controller!=null)controller.cancelInput();
+        else js("cancelGesture()");
+    }
+
     void transform(View overlay,double factor,double x,double y,double nextX,double nextY) {
-        if(video==null || !visible)return;
+        if(video==null || !visible || touchLocked)return;
         // Convert overlay coordinates to the video centre, including any cutout margins.
         double cx=video.getLeft()+video.getWidth()*.5-overlay.getLeft();
         double cy=video.getTop()+video.getHeight()*.5-overlay.getTop();
@@ -478,6 +512,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if(!focused)cancelInput();
         if(focused && fullscreen)systemBars();
     }
 
@@ -511,6 +546,7 @@ public final class MainActivity extends Activity {
     }
 
     void startVideo(String id,int start) {
+        if(touchLocked)return;
         VideoLibrary.Target item=library.target(id);
         if(!bound || item==null || item.uri==null) {failure();return;}
         if(video!=null)releaseSurface();
@@ -581,6 +617,11 @@ public final class MainActivity extends Activity {
     }
     void command(String action,double value) {
         if(action.equals("stop")) {
+            if(levels!=null) {
+                levels.applyBrightness(false);
+                levels=null;
+            }
+            touchLocked=false;
             releaseSurface();
             if(playback!=null)playback.release();
             if(controller!=null) {root.removeView(controller);controller=null;}
@@ -598,6 +639,12 @@ public final class MainActivity extends Activity {
             return;
         }
         if(video==null)return;
+        if(action.equals("touchLock")) {setTouchLocked(value!=0);return;}
+        if(action.equals("boost")) {
+            if(!holdSpeed(value!=0) && value!=0)js("cancelGesture()");
+            return;
+        }
+        if(touchLocked && !action.equals("pause"))return;
         if(action.equals("fullscreen")) {setFullscreen(value!=0);return;}
         if(action.equals("rotation")) {
             rotationLocked=value!=0;
@@ -649,6 +696,7 @@ public final class MainActivity extends Activity {
             params.setSourceRectHint(bounds);
         }
         enteringPip=true;
+        cancelInput();
         video.pictureInPicture(true);
         showOverlay(false);
         try {
@@ -680,7 +728,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed(){
-        if(video!=null && fullscreen)setFullscreen(false);
+        if(video!=null && touchLocked)setTouchLocked(false);
+        else if(video!=null && fullscreen)setFullscreen(false);
         else if(basic!=null && video!=null)command("stop",0);
         else if(basic!=null && basic.back())return;
         else if(ready && browser!=null)js("back()");
@@ -700,6 +749,8 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause(){
         active=false;scannedOnResume=false;
+        cancelInput();
+        if(levels!=null)levels.applyBrightness(false);
         if(video!=null && !enteringPip && !isInPictureInPictureMode() && !audioInBackground())command("pause",0);
         super.onPause();
     }
@@ -708,6 +759,7 @@ public final class MainActivity extends Activity {
         // A quick return can coalesce the PiP callbacks. Restore controls from
         // the current window state even if the mode-change callback was skipped.
         if(video!=null && !isInPictureInPictureMode()) {
+            if(levels!=null)levels.applyBrightness(true);
             enteringPip=false;
             video.pictureInPicture(false);
             showOverlay(true);

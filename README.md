@@ -14,10 +14,13 @@
 - 폴더나 동영상을 길게 눌러 한 항목을 선택하세요. 화면 하단에 **이름 변경**과 **삭제**가 나타납니다. 뒤로 가거나 선택한 항목을 다시 누르면 선택이 해제됩니다. 동영상의 확장자는 자동으로 유지됩니다.
 - 폴더를 변경할 때는 Android 선택기에서 화면에 표시된 폴더와 같은 폴더를 선택하세요. 다른 경로를 선택하면 작업을 중단합니다. 저장소 루트, 가상 폴더, Android가 보호하는 일부 폴더는 변경할 수 없습니다. **폴더를 삭제하면 하위 폴더와 영상 외 파일도 함께 삭제되며 되돌릴 수 없습니다.**
 - 영상을 누르면 저장된 위치부터 재생됩니다. 화면 가운데를 한 번 누르면 조작 버튼이 나타나거나 사라집니다. 두 번 누르면 일시 정지하거나 다시 재생합니다.
+- 재생 중 화면을 길게 누르면 누르는 동안만 **2배속**으로 재생합니다. 손을 떼면 이전 속도로 돌아갑니다.
+- 화면 왼쪽에서 위아래로 끌면 **재생 화면 밝기**, 오른쪽에서 끌면 **기기의 미디어 음량**이 바뀝니다. 위로 끌면 높아지고 아래로 끌면 낮아집니다. 화면 중앙을 지나도 처음 누른 쪽의 기능이 유지됩니다. 재생 화면을 닫으면 밝기는 원래대로 돌아가고 음량은 유지됩니다.
+- 화면 왼쪽 아래 **터치 잠금**을 누르면 조작 버튼이 숨겨지고 탭과 드래그를 막습니다. 화면을 한 번 누른 뒤 **잠금 해제**를 누르거나 뒤로 가기를 한 번 누르세요. 화면 회전 잠금은 별도로 유지됩니다.
 - 화면 왼쪽 3분의 1 영역을 한 번 누르면 10초 전으로, 오른쪽 3분의 1 영역을 누르면 10초 후로 이동합니다. 가로로 드래그하면 이동할 시각이 표시되며 손을 떼면 그 시각으로 이동합니다. 재생 바를 드래그해서 영상 전체를 탐색할 수도 있습니다.
 - 재생 바 아래 중앙에 이전 영상, 재생·일시 정지, 다음 영상 버튼이 있습니다. 영상을 열었을 때의 폴더나 검색 결과, 즐겨찾기 등의 순서대로 이동합니다. 이어보기 배너에서 열면 전체 동영상 순서를 따릅니다. 속도 버튼을 누르면 0.5배부터 2배까지 순환합니다. 뒤로 가면 목록으로 돌아갑니다.
 - 재생 화면 위쪽의 **화면 비율** 버튼을 누를 때마다 **맞춤 → 채움 → 원본 → 늘림** 순으로 바뀝니다. 맞춤은 영상 전체를 원래 비율로 보여 주며 여백이 남을 수 있습니다. 채움은 비율을 유지하면서 화면 밖의 부분을 자릅니다. 원본은 영상의 한 픽셀을 화면의 한 픽셀로 표시합니다. 늘림은 가로와 세로를 화면에 맞춰 영상의 비율이 달라질 수 있습니다.
-- 각 영상의 표시 모드는 자동으로 저장됩니다. 두 손가락을 벌리거나 오므려 선택한 모드의 50~500%로 조절하세요. 화면 밖으로 나간 부분은 한 손가락으로 끌어서 볼 수 있습니다. 이때는 재생 막대를 드래그해 시간을 이동하세요. 위쪽의 **배율 표시**를 누르거나 다른 영상을 열면 확대와 이동이 초기화됩니다.
+- 각 영상의 표시 모드는 자동으로 저장됩니다. 두 손가락을 벌리거나 오므려 선택한 모드의 50~500%로 조절하세요. 영상이 화면 밖으로 나가면 화면 가운데에서 한 손가락으로 끌어 숨은 부분을 볼 수 있습니다. 이때는 양쪽 가장자리 ¼에서 위아래로 끌어 밝기와 음량을 조절하고, 재생 막대로 시간을 이동하세요. 위쪽의 **배율 표시**를 누르거나 다른 영상을 열면 확대와 이동이 초기화됩니다.
 - **전체 화면**을 누르면 가로로 전환하고 상태 표시줄과 탐색 바를 숨깁니다. 전체 화면 종료 버튼이나 뒤로 가기로 원래 방향으로 돌아오며 재생 위치는 유지됩니다. 상단의 **화면 회전 잠금**을 켜면 전체 화면을 전환해도 현재 방향을 유지합니다. 다시 누르거나 재생 화면을 닫으면 잠금이 풀립니다. 분할 화면 등 Android가 방향을 제한하면 현재 창 크기에 맞춥니다.
 - **설정 → 일반 → 백그라운드 오디오 재생**은 처음에 꺼져 있습니다. 켜 두면 재생 중에 홈 화면으로 나가거나 다른 앱으로 전환하거나 기기 화면을 꺼도 소리가 이어집니다. 미디어 알림에서 일시 정지, 재생, 종료를 조작할 수 있습니다. 앱으로 돌아가면 그 시점부터 화면도 다시 표시됩니다. 음소거 상태이거나 오디오가 없는 영상은 백그라운드에서 재생하지 않습니다.
 - 오른쪽 아래의 **화면 속 화면(PiP)**을 누르면 작은 창에서 영상을 보며 다른 앱을 사용할 수 있습니다. 기기 지원과 앱의 화면 속 화면 권한이 필요합니다. 작은 창에서는 영상 전체를 보여 줍니다. 작은 창을 누른 뒤 확대 버튼으로 돌아오면 기존 화면 비율과 배율이 복원됩니다. 홈 버튼으로 나가면 자동으로 PiP를 시작하지 않습니다.
@@ -45,16 +48,24 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 디버그 키와 릴리즈 키가 다르면 같은 기기에 덮어 설치할 수 없습니다. 기존 앱 삭제 시 저장한 설정과 재생 기록도 지워집니다.
 
-브라우저에서 공용 UI를 확인하려면 `python3 -m http.server 3000 --directory web`을 실행하고 로컬 주소를 여세요. 브라우저에서 이름 변경과 삭제는 현재 탭의 미리보기에만 적용됩니다. 실제 파일 변경은 Android 앱에서만 할 수 있습니다. Python Playwright, Chromium, FFmpeg를 설치한 환경에서 `python3 tests/library.py`로 MP4 재생과 파일 목록 동작을, `python3 tests/sorting.py`로 정렬과 표시 설정, 폴더 탐색, 제한된 접근 상태의 UI를 검사할 수 있습니다. `python3 tests/management.py`는 길게 누르기, 이름 변경, 삭제, 설정과 기록 관리를 검사합니다. `python3 tests/settings.py`는 설정 이동, 테마 선택과 두 필터의 조합을 확인합니다. `python3 tests/playback.py`는 Android 연결을 모의해 탭과 드래그, 이전·다음 순서, 화면 크기별 버튼 배치, 전체 화면 전환과 PiP 요청을 확인합니다. `python3 tests/display.py`는 가로와 세로 MP4를 생성해 표시 모드, 두 손가락 확대 및 축소, 이동 범위와 설정 복원을 검사합니다.
+브라우저에서 공용 UI를 확인하려면 `python3 -m http.server 3000 --directory web`을 실행하고 로컬 주소를 여세요. 브라우저에서 이름 변경과 삭제는 현재 탭의 미리보기에만 적용됩니다. 실제 파일 변경은 Android 앱에서만 할 수 있습니다. Python Playwright, Chromium, FFmpeg를 설치한 환경에서 다음 검사를 실행할 수 있습니다.
 
-디버그 빌드 후 폴더 권한, 목록 필터, 영상 크기와 이동 범위, APK의 WebView 파일을 검사할 수 있습니다.
+- `python3 tests/library.py`로 MP4 재생과 파일 목록 동작을 검사합니다.
+- `python3 tests/sorting.py`로 정렬과 표시 설정, 폴더 탐색, 제한된 접근 상태의 UI를 검사합니다.
+- `python3 tests/management.py`로 길게 누르기, 이름 변경, 삭제, 설정과 기록 관리를 검사합니다.
+- `python3 tests/settings.py`로 설정 이동, 테마 선택과 두 필터의 조합을 확인합니다.
+- `python3 tests/playback.py`는 Android 연결을 모의해 터치 잠금, 제스처별 명령, 이전·다음 순서, 버튼 배치, 전체 화면 전환과 PiP 요청을 확인합니다.
+- `python3 tests/display.py`는 가로와 세로 MP4를 생성해 속도 복원, 밝기와 음량 표시, 터치 잠금, 표시 모드, 두 손가락 확대 및 축소, 이동 범위와 설정 복원을 검사합니다.
+
+디버그 빌드 후 폴더 권한, 목록 필터, 영상 크기와 이동 범위, 밝기와 음량의 변화량, APK의 WebView 파일을 검사할 수 있습니다.
 
 ```sh
 classes="app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes:$ANDROID_HOME/platforms/android-35/android.jar"
-javac -cp "$classes" -d build/checks tests/FolderChecks.java tests/ListFilterChecks.java tests/VideoGeometryChecks.java tests/AssetChecks.java
+javac -cp "$classes" -d build/checks tests/FolderChecks.java tests/ListFilterChecks.java tests/VideoGeometryChecks.java tests/PlayerLevelsChecks.java tests/AssetChecks.java
 java -ea -cp "build/checks:$classes" kr.lumi.player.FolderChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.ListFilterChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.VideoGeometryChecks
+java -ea -cp "build/checks:$classes" kr.lumi.player.PlayerLevelsChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.AssetChecks
 ```
 

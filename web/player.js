@@ -1,14 +1,79 @@
 'use strict';
 const player=$('#player'), video=$('video'), controls=$('#controls'), seek=$('#seek');
 const scrubTime=$('#scrubTime');
+const meter=$('#levelMeter'),fast=$('#fast'),unlock=$('#unlock');
+let touchLocked=false,unlockTimer,meterTimer,holdTimer,boosting=false,brightness=1;
 let current=null, paused=true, muted=false, speed=1, timer, dragging=false, full=false;
 let playlist=[], index=-1, gesture=null, pendingTap=null, feedbackTimer;
 const pointers=new Map();
 let pinch=null;
 function reveal() {
+  if(touchLocked)return;
   controls.classList.remove('off');
   clearTimeout(timer);
   if(!paused && !dragging) timer=setTimeout(()=>controls.classList.add('off'),3100);
+}
+function showUnlock() {
+  clearTimeout(unlockTimer);
+  unlock.hidden=false;
+  unlockTimer=setTimeout(()=>unlock.hidden=true,3000);
+}
+function touchLockChanged(id,locked) {
+  if(current?.id!==id || touchLocked===locked)return;
+  cancelGesture();
+  clearTimeout(timer);
+  clearTimeout(unlockTimer);
+  controls.hidden=touchLocked=locked;
+  unlock.hidden=true;
+  if(locked)showUnlock();else reveal();
+}
+function setTouchLock(locked) {
+  touchLockChanged(current.id,locked);
+  android?.control('touchLock',Number(locked));
+}
+function levelChanged(id,volume,percent) {
+  if(current?.id!==id || touchLocked || pinch || boosting)return;
+  clearTimeout(meterTimer);
+  const label=volume?'음량':'밝기';
+  meter.querySelector('span').innerHTML=icon(volume?percent===0?'VolumeX':'Volume2':'Sun',20)+label;
+  meter.querySelector('i').hidden=percent<0;
+  meter.style.setProperty('--level',percent+'%');
+  meter.querySelector('b').textContent=percent<0?'조절 불가':percent+'%';
+  meter.hidden=false;
+  if(!gesture)fadeMeter();
+}
+function fadeMeter(){
+  clearTimeout(meterTimer);
+  meterTimer=setTimeout(()=>meter.hidden=true,650);
+}
+function adjustLevel(g,distance) {
+  const first=g.initial===undefined;
+  if(first)g.initial=g.volume?video.volume:brightness;
+  if(android)return android.level(current.id,g.volume,distance,first);
+  const value=Math.min(1,Math.max(g.volume?0:.01,g.initial+distance/.6));
+  if(g.volume)video.volume=value;
+  else {
+    brightness=value;
+    video.style.filter='brightness('+value+')';
+  }
+  levelChanged(current.id,g.volume,Math.round(value*100));
+}
+function beginHold(){
+  if(!gesture || gesture.axis || !current || touchLocked || pinch)return;
+  clearTap();
+  gesture.axis='hold';
+  if(paused)return;
+  boosting=true;
+  scrubTime.hidden=meter.hidden=true;
+  fast.hidden=false;
+  if(android)android.control('boost',1);else video.playbackRate=2;
+}
+function endHold(){
+  clearTimeout(holdTimer);
+  if(!boosting)return;
+  boosting=false;
+  fast.hidden=true;
+  if(android)android.control('boost',0);else video.playbackRate=speed;
 }
 function syncButtons() {
   $('#toggle').innerHTML=icon(paused?'Play':'Pause',28,true);
@@ -31,6 +96,7 @@ function updateClock(seconds) {
 }
 function tick(position,duration,stopped,ended=false,id) {
   if(!current || (id && id!==current.id))return;
+  if(stopped && boosting)endHold();
   if(duration>0 && isFinite(duration)) current.duration=duration;
   if(!dragging){
     current.position=ended?0:position;
@@ -75,6 +141,8 @@ function playbackError() {
 function exitPlayer(stoppedByAndroid=false) {
   if(!current)return;
   cancelGesture();
+  touchLockChanged(current.id,false);
+  brightness=1;video.style.filter='';
   if(android) {if(!stoppedByAndroid)android.control('stop',0)}
   else {
     if(rotationLocked)screen.orientation?.unlock?.();
@@ -97,6 +165,9 @@ async function pictureInPicture() {
 }
 function playerAction(action) {
   if(!current)return;
+  if(action==='unlock')return setTouchLock(false);
+  if(touchLocked)return;
+  if(action==='lock')return setTouchLock(true);
   if(action==='exit')return back();
   if(action==='previous-video')return openTrack(index-1);
   if(action==='next-video')return openTrack(index+1);
@@ -159,6 +230,9 @@ function clearTap() {
   pendingTap=null;
 }
 function cancelGesture() {
+  endHold();
+  clearTimeout(meterTimer);
+  meter.hidden=true;
   pointers.clear();
   pinch=null;
   clearTap();
@@ -173,6 +247,7 @@ function midpoint() {
   return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:Math.hypot(b.x-a.x,b.y-a.y)};
 }
 function singleTap(x) {
+  if(touchLocked)return;
   const side=x/player.clientWidth;
   if(side<1/3 || side>2/3)skip(side<.5?-10:10);
   else if(controls.classList.contains('off'))reveal();
@@ -192,14 +267,21 @@ function tap(x,y) {
 player.addEventListener('touchstart',e=>{
   if(e.cancelable && !e.target.closest('button,input'))e.preventDefault();
 },{passive:false});
+player.oncontextmenu=e=>e.preventDefault();
 player.onpointerdown=e=>{
   if(e.button!==0 || !current)return;
+  if(touchLocked){
+    if(!e.target.closest('#unlock'))showUnlock();
+    return;
+  }
   if(e.target.closest('button,input')){clearTap();return}
   if(!pointers.size && !e.isPrimary)return;
   player.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(pointers.size>1) {
     clearTap();
+    endHold();
+    meter.hidden=true;
     if(gesture?.axis==='x')updateClock(gesture.origin);
     gesture=null;dragging=false;
     scrubTime.hidden=true;
@@ -209,8 +291,10 @@ player.onpointerdown=e=>{
   // The second press can begin just before the timeout and end after it.
   if(pendingTap)clearTimeout(pendingTap.timer);
   gesture={id:e.pointerId,x:e.clientX,y:e.clientY,origin:+seek.value,pan:canPan};
+  holdTimer=setTimeout(beginHold,500);
 };
 player.onpointermove=e=>{
+  if(touchLocked)return;
   const point=pointers.get(e.pointerId);
   if(point){point.x=e.clientX;point.y=e.clientY}
   if(pinch) {
@@ -229,7 +313,19 @@ player.onpointermove=e=>{
   if(!gesture.axis) {
     if(Math.max(Math.abs(dx),Math.abs(dy))<8)return;
     clearTap();
-    gesture.axis=gesture.pan?'pan':Math.abs(dx)>Math.abs(dy)?'x':'y';
+    clearTimeout(holdTimer);
+    const side=gesture.x/player.clientWidth;
+    const vertical=Math.abs(dy)>Math.abs(dx);
+    // Once zoomed, preserve free panning in the middle half of the image.
+    if(vertical && (!gesture.pan || side<.25 || side>.75)) {
+      gesture.axis='level';
+      gesture.volume=side>=.5;
+      scrubTime.hidden=true;
+    } else gesture.axis=gesture.pan?'pan':'x';
+  }
+  if(gesture.axis==='level') {
+    adjustLevel(gesture,-dy/player.clientHeight);
+    return;
   }
   if(gesture.axis==='pan') {
     moveFrame(1,gesture.x,gesture.y,e.clientX,e.clientY);
@@ -255,6 +351,8 @@ player.onpointerup=e=>{
   if(gesture?.id!==e.pointerId)return;
   const g=gesture;
   gesture=null;
+  endHold();
+  if(g.axis==='level')fadeMeter();
   if(g.axis==='x') {
     dragging=false;
     seekTo(g.target);
@@ -283,6 +381,7 @@ window.addEventListener('resize',()=>{
 });
 video.addEventListener('loadedmetadata',()=>browserFrame.render());
 document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)cancelGesture();
   if(android || !current || document.pictureInPictureElement===video)return;
   if(document.hidden && !prefs.backgroundAudio)video.pause();
 });
@@ -291,6 +390,10 @@ for(const e of ['timeupdate','play','pause','ended','loadedmetadata']){
 }
 document.onkeydown=e=>{
   if(e.key==='Escape')return back();
+  if(touchLocked){
+    if(!e.target.closest('#unlock')){showUnlock();e.preventDefault()}
+    return;
+  }
   if(current && !e.target.closest('input,button')){
     if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
       e.preventDefault();skip(e.key==='ArrowRight'?10:-10);return;
