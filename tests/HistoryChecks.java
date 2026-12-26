@@ -73,6 +73,32 @@ final class HistoryChecks {
         System.out.println("Rename, verified move, provider indexing and pending WebView state changes passed.");
     }
 
+    private void playlistStart() {
+        SharedPreferences prefs=preferences();
+        disk.put("position:first",12_345);
+        disk.put("seen:first",123L);
+        disk.put("status:first",PlaybackHistory.IN_PROGRESS);
+        disk.put("webHistoryImported",true);
+        var row=PlaybackHistory.Start.DEFAULT;
+        var restart=PlaybackHistory.Start.RESTART;
+        for(boolean automatic:new boolean[]{false,true}) {
+            disk.put("autoResume",automatic);
+            Map<String,Object> before=new HashMap<>(disk);
+            // Tapping row zero and "play from start" target the same file.
+            int selected=row.offset(prefs,"first",0,60);
+            assert selected==12_345 && row.ask(prefs,selected)==!automatic;
+            int beginning=restart.offset(prefs,"first",12_345,60);
+            assert beginning==0 && !restart.ask(prefs,beginning);
+            assert PlaybackHistory.Start.RETRY.offset(prefs,"first",beginning,60)==0;
+            assert PlaybackHistory.Start.RETRY.offset(prefs,"first",3333,60)==3333;
+            assert !PlaybackHistory.Start.RESUME.ask(prefs,selected);
+            assert row.offset(prefs,"first",0,12)==0;
+            // Cancel or a failed open before first output must preserve the checkpoint.
+            assert before.equals(disk) && writes==0;
+        }
+        System.out.println("Playlist row, explicit restart, retry and cancelled resume checks passed.");
+    }
+
     private void privacy() {
         SharedPreferences prefs=preferences();
         assert PlaybackHistory.save(prefs,PlaybackHistory.recordId("A",false),180_000,false);
@@ -194,6 +220,7 @@ final class HistoryChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        new HistoryChecks().playlistStart();
         new HistoryChecks().privacy();
         new HistoryChecks().check(args.length>0 && args[0].equals("--json"));
     }

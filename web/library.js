@@ -606,8 +606,6 @@ document.addEventListener('click',e=>{
     case 'forget': return confirmForget(v,i);
     case 'forget-confirm': return forgetRecent(v,i);
     case 'play': return playVideo(v,!!b.closest('#hero'));
-    case 'restart': return playVideo(v,true,0);
-    case 'continue': return playVideo(v,true);
     case 'grid': case 'list': prefs.list=list=a==='list'; break;
     case 'sort': return optionsPanel();
     case 'apply': applyOptions();break;

@@ -47,7 +47,7 @@ final class VideoLibrary {
     static final class Target {
         final Uri uri;  // Original identity for MediaStore edits, null for a physical folder.
         final Uri playbackUri;  // A newly chosen document can have a more specific grant.
-        final String name, path;
+        final String name,path,identity;
         // Folder targets have an ExternalStorageProvider document ID. Legacy videos
         // have a DATA path. Scoped videos are addressed exclusively by URI.
         final String documentId, legacyFile;
@@ -55,12 +55,16 @@ final class VideoLibrary {
             this(uri,name,path,documentId,legacyFile,uri);
         }
         Target(Uri uri,String name,String path,String documentId,String legacyFile,Uri playbackUri) {
+            this(uri,name,path,documentId,legacyFile,playbackUri,null);
+        }
+        Target(Uri uri,String name,String path,String documentId,String legacyFile,Uri playbackUri,String identity) {
             this.uri=uri;
             this.playbackUri=playbackUri;
             this.name=name;
             this.path=path;
             this.documentId=documentId;
             this.legacyFile=legacyFile;
+            this.identity=identity;
         }
     }
     private volatile Map<String,Target> sources = new LinkedHashMap<>();
@@ -76,9 +80,9 @@ final class VideoLibrary {
     private String selectedId;
     private RuntimeException selectedError;
 
-    VideoLibrary(Context context) {
-        this.context = context;
-        prefs=Records.open(context);
+    VideoLibrary(Context context,SharedPreferences prefs) {
+        this.context=context;
+        this.prefs=prefs;
         resolver = context.getContentResolver();
         details=new VideoDetails(context.getCacheDir());
         cache=new ThumbnailCache(new File(context.getCacheDir(),"thumbs-v1"));
@@ -290,9 +294,10 @@ final class VideoLibrary {
         boolean matching=selected!=null || !documents.isEmpty();
         Map<String,String> indexed=new HashMap<>();
         if(cancelled.getAsBoolean())return rows;
+        MediaIdentity identities=new MediaIdentity(prefs);
         String stamp;
         try(MediaIndex index=new MediaIndex(context,cancelled);
-                Cursor cursor=index.query(access,reusable?signature:null,verify)) {
+                Cursor cursor=index.query(access,reusable?signature:null,verify,identities.legacy)) {
             stamp=Build.VERSION.SDK_INT<30?access:index.signature();
             mediaRowsRead=index.fetched();
             if(cursor==null && !access.equals("denied")) {
@@ -305,8 +310,8 @@ final class VideoLibrary {
                 if(cancelled.getAsBoolean())return rows;
                 String volume = scoped ? cursor.getString(10) : null;
                 Uri base = volume==null ? collection : Media.getContentUri(volume);
-                Uri uri = ContentUris.withAppendedId(base, cursor.getLong(0));
-                String id = "m" + cursor.getLong(0) + "_" + cursor.getLong(3);
+                long rowId=cursor.getLong(0);
+                Uri uri = ContentUris.withAppendedId(base,rowId);
                 String raw=cursor.getString(9);
                 String bucket=cursor.getString(2);
                 String relative=scoped?cursor.getString(11):null;
@@ -330,15 +335,19 @@ final class VideoLibrary {
                 String name=cursor.isNull(1)?"동영상":cursor.getString(1);
                 File parent=raw==null?null:new File(raw).getParentFile();
                 if(!filter.include(path,name,parent))continue;
+                long bytes=cursor.getLong(3);
+                String token=MediaIdentity.token(storage,rowId,index.birth(cursor,volume));
+                String id=identities.resolve(rowId,bytes,token,index.previousSource(cursor,volume),next.keySet());
                 if(relative!=null)addFolders(next,prefix,storage,relative);
                 if(matching) {
                     indexed.put(path+name,id);
-                    indexed.put(":"+cursor.getLong(0),id);
+                    indexed.put(":"+volume+":"+rowId,id);
+                    indexed.merge(":"+rowId,id,(one,two)->"");
                 }
-                String update=cursor.getColumnCount()>12?cursor.getString(13)+":"+cursor.getLong(12)
+                String update=index.indexed()?cursor.getString(15)+":"+cursor.getLong(12)
                         :path+name+":"+cursor.getLong(4)+":"+cursor.getInt(6)+"x"+cursor.getInt(7);
                 long modified=cursor.getLong(5)*1000L;
-                String revision=revision(id,modified,cursor.getLong(3),volume+":"+update);
+                String revision=revision(id,modified,bytes,volume+":"+update);
                 JSONObject item=existing(id,revision);
                 if(item==null) {
                     item=row(id,name,bucket,cursor.isNull(3)?-1:cursor.getLong(3),cursor.getLong(4),modified,revision);
@@ -346,7 +355,7 @@ final class VideoLibrary {
                             .put("mime",cursor.getString(8));
                     details.restore(item,revision);
                 }
-                next.put(id,new Target(uri,item.getString("name"),path,null,scoped?null:raw));
+                next.put(id,new Target(uri,item.getString("name"),path,null,scoped?null:raw,uri,token));
                 rows.put(item);
             }
         }
@@ -364,7 +373,7 @@ final class VideoLibrary {
         if(selectedId!=null) {
             Target file=next.get(selectedId);
             if(file!=null && !selected.equals(file.uri))
-                next.put(selectedId,new Target(file.uri,file.name,file.path,file.documentId,file.legacyFile,selected));
+                next.put(selectedId,new Target(file.uri,file.name,file.path,file.documentId,file.legacyFile,selected,file.identity));
         }
         // Do not offer a real folder operation on a mixed virtual group.
         if(next.keySet().stream().anyMatch(id->id.startsWith("d") && !id.endsWith("/")))
@@ -396,8 +405,10 @@ final class VideoLibrary {
             if(!previous.equals(id)) {
                 if(!next.containsKey(previous))VideoState.move(prefs,previous,id);
                 prefs.edit().putString("resolved:"+doc,id).apply();
+                identities.linked(id);
             }
         }
+        identities.finish(prefs,next);
         grants.clear();
         grants.putAll(nextGrants);
         sources=next;
@@ -496,8 +507,11 @@ final class VideoLibrary {
                 try {
                     Uri mediaUri = MediaStore.getMediaUri(context,uri);
                     if (mediaUri!=null) {
-                        String id=indexed.get(":"+ContentUris.parseId(mediaUri));
-                        if(id!=null)return id;
+                        String volume=MediaStore.getVolumeName(mediaUri);
+                        long row=ContentUris.parseId(mediaUri);
+                        String id=indexed.get(":"+volume+":"+row);
+                        if(id==null && MediaStore.VOLUME_EXTERNAL.equals(volume))id=indexed.get(":"+row);
+                        if(id!=null && !id.isEmpty())return id;
                     }
                 } catch (RuntimeException ignored) { /* Not all providers support this lookup. */ }
             }

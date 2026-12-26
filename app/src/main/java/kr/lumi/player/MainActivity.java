@@ -92,7 +92,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         options=Records.open(this);
         PlaybackHistory.upgrade(options);
-        library=new VideoLibrary(getApplicationContext());
+        library=new VideoLibrary(getApplicationContext(),options);
         root=new FrameLayout(this);
         posture=new WindowPosture(this,this::layoutWindow);
         root.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->layoutWindow());
@@ -229,7 +229,7 @@ public final class MainActivity extends Activity {
     void playlists(List<String> ids) {catalog.playlists(ids);}
     JSONArray backupRows() {return catalog.visibleRows();}
 
-    void playSaved(String id,List<String> order) {player.playSaved(id,order);}
+    void playSaved(String id,List<String> order,PlaybackHistory.Start policy) {player.playSaved(id,order,policy);}
     void requestPrivate(String id) {player.requestPrivate(id);}
     void captionInset(double fraction) {player.captionInset(fraction);}
     boolean canCapture() {return player.canCapture();}
@@ -593,6 +593,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         active=false;
         catalog.pause();
+        files.backups.pause();
         TrialScreens.dismiss(this);
         ui.removeCallbacks(retention);
         gate.pause();

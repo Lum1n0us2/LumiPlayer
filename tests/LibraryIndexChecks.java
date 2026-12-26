@@ -14,10 +14,10 @@ final class LibraryIndexChecks {
 
     public static void main(String[] args) throws Exception {
         MediaIndex.Delta delta=new MediaIndex.Delta();
-        for(long id=0;id<50000;id++)delta.previous.put(id,100L);
-        for(long id=1;id<=50000;id++)delta.visit(id,id==34?101:100);
+        for(long id=0;id<50000;id++)delta.remember(id,100L,1024);
+        for(long id=1;id<=50000;id++)delta.visit(id,id==34?101:100,id==44?2048:1024);
         assert delta.previous.keySet().equals(Set.of(0L));
-        assert delta.changed.equals(Arrays.asList(34L,50000L));
+        assert delta.changed.equals(Arrays.asList(34L,44L,50000L));
 
         File root=Files.createTempDirectory("lumi-thumbnails").toFile();
         try {

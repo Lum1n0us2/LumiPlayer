@@ -40,9 +40,17 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     loc("#file").set_input_files(clips)
     expect(loc(".card")).to_have_count(3)
     select_files()
-    loc(".newPlaylist input").fill("여행")
+    loc(".newPlaylist input").fill("content://provider/document/1")
+    loc(".newPlaylist button").click()
+    expect(loc("#panel [role=alert]")).to_contain_text("URL")
+    assert run("!localStorage.getItem('saved-playlists')")
+    loc(".newPlaylist input").fill("  여행  ")
     loc(".newPlaylist button").click()
     select_files()
+    loc(".newPlaylist input").fill("\u110b\u1167\u1112\u1162\u11bc")
+    loc(".newPlaylist button").click()
+    expect(loc("#panel [role=alert]")).to_contain_text("이미 있는 이름")
+    assert run("JSON.parse(localStorage['saved-playlists']).lists[0].name==='여행'")
     loc("[data-list]").first.click()
     expect(loc("#toast")).to_contain_text("중복 3개 제외")
     click("settings")
@@ -50,11 +58,41 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     loc("#defaultSpeed").select_option("1.25")
     click("back")
     click("back")
-    click("playlists")
-    loc("[data-list]").first.click()
-    expect(loc(".savedTracks li")).to_have_text(["1.mp4","2.mp4","3.mp4"])
-    loc("#playList").click()
-    wait("started && !paused")
+
+    def open_saved():
+        click("playlists")
+        loc("[data-list]").first.click()
+        expect(loc(".savedTracks li")).to_have_text(["1.mp4","2.mp4","3.mp4"])
+        expect(loc("#playList")).to_have_text("처음부터 재생")
+
+    # Selecting the first track follows resume preferences. Explicit restart
+    # bypasses them even for the same track, and cancel never changes history.
+    for auto in [False, True]:
+        run("""automatic=>{
+            prefs.autoResume=automatic;
+            const first=videos.find(v=>v.name==='1.mp4');
+            Object.assign(first,{position:12.5,status:WATCHING,seen:Date.now()});
+            save(first);
+            window.prior=localStorage['video-state'];
+        }""", auto)
+        open_saved()
+        loc(".savedTracks button").first.click()
+        if not auto:
+            expect(loc("#panel")).to_contain_text("이어서 재생할까요?")
+            click("close")
+            assert run("!current && !playlist.length && prior===localStorage['video-state']")
+            open_saved()
+            loc(".savedTracks button").first.click()
+            click("continue")
+        wait("started && !paused")
+        assert run("savedQueue && index===0 && requestedPosition===12.5 && video.currentTime>=12")
+        click("exit")
+        open_saved()
+        loc("#playList").click()
+        wait("started && !paused")
+        assert run("savedQueue && index===0 && requestedPosition===0 && video.currentTime<4")
+        if not auto:
+            click("exit")
     assert run("current.name==='1.mp4' && video.playbackRate===1.25")
     run("""Object.defineProperty(video,'playbackRate',{configurable:true,get(){return 1.25},
         set(rate){if(rate!==1.25)throw new DOMException('','NotSupportedError')}});playerAction('speed');
@@ -91,6 +129,30 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     assert run("playlist.length===2 && videos.length===3")
     click("close")
     click("exit")
+    # A missing leading entry must not transfer its index or a resume position
+    # to another file. Picking a later row must keep the saved queue order.
+    run("""window.originalLists=localStorage['saved-playlists'];
+        const data=JSON.parse(originalLists),items=data.lists[0].items;
+        items.reverse();
+        for(const {id} of items)Object.assign(byId(id),{position:21,status:WATCHING});
+        items.unshift({id:'missing'});
+        writeLocal('saved-playlists',data)""")
+    click("playlists")
+    loc("[data-list]").first.click()
+    loc("#playList").click()
+    wait("started && !paused")
+    assert run("current.name==='3.mp4' && requestedPosition===0 && video.currentTime<4")
+    click("exit")
+    run("prefs.autoResume=false")
+    click("playlists")
+    loc("[data-list]").first.click()
+    loc(".savedTracks button").nth(1).click()
+    click("continue")
+    wait("started && !paused")
+    assert run("""current.name==='2.mp4' && requestedPosition===21 && index===1 &&
+        playlist.map(id=>byId(id).name).join(',')==='3.mp4,2.mp4,1.mp4'""")
+    click("exit")
+    run("localStorage['saved-playlists']=originalLists")
     # C2. One failed pass is enough, even when repeating the entire queue.
     run("""videos.forEach(v=>v.src='data:video/mp4,invalid');
         startQueue(videos.map(v=>v.id),0,0,true);repeatQueue=true""")

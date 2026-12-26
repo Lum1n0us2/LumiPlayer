@@ -30,6 +30,24 @@ final class PlaybackHistory {
         return milliseconds;
     }
 
+    /** Choosing a queue entry and choosing its initial playhead are independent. */
+    enum Start {
+        DEFAULT, RESUME, RESTART, RETRY;
+
+        int offset(SharedPreferences prefs,String id,int offeredMs,double lengthSeconds) {
+            // Explicit starts do not modify history. Only actual playback writes a checkpoint.
+            if(this==RESTART)return 0;
+            // A retry must preserve the failed attempt's position, including zero.
+            if(this!=RETRY && (prefs.getBoolean("webHistoryImported",false) || prefs.contains("position:"+id)))
+                offeredMs=position(prefs,id);
+            return resumePoint(offeredMs,lengthSeconds);
+        }
+
+        boolean ask(SharedPreferences prefs,int startMs) {
+            return this==DEFAULT && startMs>=1000 && !prefs.getBoolean("autoResume",false);
+        }
+    }
+
     static int status(SharedPreferences prefs,String id) {
         int value=prefs.getInt("status:"+id,UNPLAYED);
         if(position(prefs,id)>0)return IN_PROGRESS;

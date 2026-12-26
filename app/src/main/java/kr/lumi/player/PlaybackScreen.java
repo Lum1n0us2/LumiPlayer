@@ -108,8 +108,8 @@ final class PlaybackScreen {
         showVideo(library.target(playback.id()),playback.position());
     }
 
-    void playSaved(String id,List<String> order) {
-        requestVideo(id,0,new ArrayList<>(order),false,false,true);
+    void playSaved(String id,List<String> order,PlaybackHistory.Start policy) {
+        requestVideo(id,0,new ArrayList<>(order),policy,true);
     }
 
     void captionInset(double fraction) {
@@ -248,7 +248,8 @@ final class PlaybackScreen {
             files.externalError(error);
             return;
         }
-        Runnable retry=id==null || library.find(id)==null?null:()->requestVideo(id,attempted,order,true,true);
+        Runnable retry=id==null || library.find(id)==null?null:
+                ()->requestVideo(id,attempted,order,PlaybackHistory.Start.RETRY,false);
         reportError(error,id,retry);
     }
 
@@ -292,27 +293,21 @@ final class PlaybackScreen {
         requestVideo(id,0,owner.basic().playbackOrder(id),false);
     }
     void requestVideo(String id,int saved,List<String> order,boolean resume) {
-        requestVideo(id,saved,order,resume,false);
+        requestVideo(id,saved,order,resume?PlaybackHistory.Start.RESUME:PlaybackHistory.Start.DEFAULT,false);
     }
-    private void requestVideo(String id,int saved,List<String> order,boolean resume,boolean retry) {
-        requestVideo(id,saved,order,resume,retry,false);
-    }
-    private void requestVideo(String id,int saved,List<String> order,boolean resume,boolean retry,boolean fromSavedList) {
+    private void requestVideo(String id,int saved,List<String> order,PlaybackHistory.Start policy,boolean fromSavedList) {
         if(!owner.active() || video!=null || resumeDialog!=null || pendingPlayback!=null || files.openingExternal())return;
         VideoLibrary.Target item=library.target(id);
         if(!library.listed(id)) {reportError(new java.io.FileNotFoundException(),null,null);return;}
         if(!bound) {reportError(null,id,null);return;}
         if(playback==null) {
-            pendingPlayback=()->requestVideo(id,saved,order,resume,retry,fromSavedList);
+            pendingPlayback=()->requestVideo(id,saved,order,policy,fromSavedList);
             return;
         }
-        // Retrying a failed "start over" must not jump to the old resume point.
-        int offset=!retry && (options.getBoolean("webHistoryImported",false) || options.contains("position:"+id))
-                ?PlaybackHistory.position(options,id):saved;
         JSONObject row=catalog.row(id);
-        int start=PlaybackHistory.resumePoint(offset,row==null?0:row.optDouble("duration",0));
-        if(start<1000 || resume || options.getBoolean("autoResume",false)) {
-            playback.open(library,order,id,Math.max(0,start),fromSavedList);
+        int start=policy.offset(options,id,saved,row==null?0:row.optDouble("duration",0));
+        if(!policy.ask(options,start)) {
+            playback.open(library,order,id,start,fromSavedList);
             return;
         }
         resumeDialog=new AlertDialog.Builder(owner,owner.dark()?android.R.style.Theme_Material_Dialog_Alert:

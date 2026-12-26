@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 
@@ -24,8 +25,9 @@ import java.util.function.BooleanSupplier;
 final class MediaIndex implements AutoCloseable {
     private static final String[] COLUMNS={Media._ID,Media.DISPLAY_NAME,Media.BUCKET_DISPLAY_NAME,
             Media.SIZE,Media.DURATION,Media.DATE_MODIFIED,Media.WIDTH,Media.HEIGHT,
-            Media.MIME_TYPE,Media.DATA,Media.VOLUME_NAME,Media.RELATIVE_PATH,Media.GENERATION_MODIFIED};
-    private static final String[] STAMPS={Media._ID,Media.GENERATION_MODIFIED};
+            Media.MIME_TYPE,Media.DATA,Media.VOLUME_NAME,Media.RELATIVE_PATH,Media.GENERATION_MODIFIED,
+            Media.GENERATION_ADDED,Media.DATE_ADDED};
+    private static final String[] STAMPS={Media._ID,Media.GENERATION_MODIFIED,Media.SIZE};
     private final Context context;
     private final ContentResolver resolver;
     private final File file;
@@ -33,6 +35,19 @@ final class MediaIndex implements AutoCloseable {
     private SQLiteDatabase db;
     private String signature;
     private int fetched;
+    private final Map<String,String> versions=new HashMap<>();
+    private final Map<Long,Previous> previous=new HashMap<>();
+
+    private static final class Previous {
+        final String source,volume,version;
+        final long modified;
+        Previous(String source,String volume,String version,long modified) {
+            this.source=source;
+            this.volume=volume;
+            this.version=version;
+            this.modified=modified;
+        }
+    }
 
     MediaIndex(Context context,BooleanSupplier cancelled) {
         this.context=context;
@@ -46,11 +61,18 @@ final class MediaIndex implements AutoCloseable {
 
     // A missing row can also mean that a video became pending, trashed or inaccessible.
     static final class Delta {
-        final Map<Long,Long> previous=new HashMap<>();
+        static final class Stamp {
+            final long generation,bytes;
+            Stamp(long generation,long bytes) {this.generation=generation;this.bytes=bytes;}
+        }
+        final Map<Long,Stamp> previous=new HashMap<>();
         final ArrayList<Long> changed=new ArrayList<>();
-        void visit(long id,long generation) {
-            Long old=previous.remove(id);
-            if(old==null || old!=generation)changed.add(id);
+        void remember(long id,long generation,long bytes) {
+            previous.put(id,new Stamp(generation,bytes));
+        }
+        void visit(long id,long generation,long bytes) {
+            Stamp old=previous.remove(id);
+            if(old==null || old.generation!=generation || old.bytes!=bytes)changed.add(id);
         }
     }
 
@@ -58,7 +80,7 @@ final class MediaIndex implements AutoCloseable {
         if(cancelled.getAsBoolean())throw new OperationCanceledException();
     }
 
-    Cursor query(String access,String reusable,boolean verify) {
+    Cursor query(String access,String reusable,boolean verify,Set<String> legacy) {
         if(!access.equals("full") || Build.VERSION.SDK_INT<30) {
             // Never return a previous full library for a partial or revoked grant.
             if(file.exists())SQLiteDatabase.deleteDatabase(file);
@@ -76,11 +98,9 @@ final class MediaIndex implements AutoCloseable {
             if(!verify && signature.equals(reusable))return null;
             db=SQLiteDatabase.openOrCreateDatabase(file,null);
             db.execSQL("CREATE TABLE IF NOT EXISTS stamps (volume TEXT PRIMARY KEY, stamp TEXT)");
-            db.execSQL("CREATE TABLE IF NOT EXISTS videos (id INTEGER,name TEXT,bucket TEXT,bytes INTEGER,"+
-                    "duration INTEGER,modified INTEGER,width INTEGER,height INTEGER,mime TEXT,raw TEXT,"+
-                    "volume TEXT,relative TEXT,generation INTEGER,version TEXT,PRIMARY KEY(volume,id))");
             db.beginTransaction();
             try {
+                if(db.getVersion()==0)upgrade(legacy);
                 Map<String,String> stored=new HashMap<>();
                 try(Cursor old=db.rawQuery("SELECT volume,stamp FROM stamps",null)) {
                     while(old.moveToNext())stored.put(old.getString(0),old.getString(1));
@@ -109,32 +129,93 @@ final class MediaIndex implements AutoCloseable {
         }
     }
 
+    // The old cache stored modified generation, but not creation generation. Keep
+    // just enough evidence to recognize an edit made before the app update.
+    private void upgrade(Set<String> legacy) {
+        try(Cursor table=db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='videos'",null)) {
+            if(table.moveToFirst() && !legacy.isEmpty()) {
+                try(Cursor c=db.rawQuery("SELECT volume,id,bytes,generation,version FROM videos",null)) {
+                    while(c.moveToNext()) {
+                        check();
+                        String id="m"+c.getLong(1)+"_"+c.getLong(2);
+                        if(legacy.contains(id))previous.merge(c.getLong(1),
+                                new Previous(id,c.getString(0),c.getString(4),c.getLong(3)),
+                                (one,two)->new Previous("","","",-1));
+                    }
+                }
+            }
+        }
+        db.execSQL("DROP TABLE IF EXISTS videos");
+        db.execSQL("DELETE FROM stamps");
+        db.execSQL("CREATE TABLE videos (id INTEGER,name TEXT,bucket TEXT,bytes INTEGER,"+
+                "duration INTEGER,modified INTEGER,width INTEGER,height INTEGER,mime TEXT,raw TEXT,"+
+                "volume TEXT,relative TEXT,generation INTEGER,created INTEGER,added INTEGER,"+
+                "version TEXT,PRIMARY KEY(volume,id))");
+        db.setVersion(1);
+    }
+
+    String previousSource(Cursor row,String volume) {
+        if(db==null || previous.isEmpty())return null;
+        Previous old=previous.get(row.getLong(0));
+        if(old==null)return null;
+        // An empty string is a known conflict. A missing hint is inconclusive.
+        if(!old.volume.equals(volume) || !row.getString(15).equals(old.version)
+                || old.modified>row.getLong(12))return "";
+        long created=row.getLong(13);
+        if(created>old.modified)return "";
+        return created>0?old.source:null;
+    }
+
+    boolean indexed() {return db!=null;}
+    String birth(Cursor row,String volume) {
+        if(Build.VERSION.SDK_INT>=30 && volume!=null && row.getColumnCount()>=15 && row.getLong(13)>0) {
+            String version;
+            if(indexed())version=row.getString(15);
+            else {
+                if(!versions.containsKey(volume)) {
+                    try {versions.put(volume,MediaStore.getVersion(context,volume));}
+                    catch(RuntimeException unsupported) {versions.put(volume,null);}
+                }
+                version=versions.get(volume);
+            }
+            if(version!=null)return "g"+version+":"+row.getLong(13);
+        }
+        int added=Build.VERSION.SDK_INT>=30?14:Build.VERSION.SDK_INT>=29?12:10;
+        return row.getColumnCount()>added && row.getLong(added)>0?"d"+row.getLong(added):null;
+    }
+
     private Cursor direct() {
         int count=Build.VERSION.SDK_INT>=29?12:10;
-        return resolver.query(Media.EXTERNAL_CONTENT_URI,Arrays.copyOf(COLUMNS,count),null,null,
-                Media.DATE_MODIFIED+" DESC");
+        String[] projection=Build.VERSION.SDK_INT>=30?COLUMNS:Arrays.copyOf(COLUMNS,count+1);
+        if(Build.VERSION.SDK_INT<30)projection[count]=Media.DATE_ADDED;
+        try {
+            return resolver.query(Media.EXTERNAL_CONTENT_URI,projection,null,null,Media.DATE_MODIFIED+" DESC");
+        } catch(IllegalArgumentException unsupported) {
+            return resolver.query(Media.EXTERNAL_CONTENT_URI,Arrays.copyOf(COLUMNS,count),null,null,
+                    Media.DATE_MODIFIED+" DESC");
+        }
     }
 
     private void sync(String volume,String stamp,String old) {
         Uri uri=Media.getContentUri(volume);
         String version=stamp.substring(0,stamp.lastIndexOf(':'));
         try(SQLiteStatement insert=db.compileStatement(
-                "INSERT OR REPLACE INTO videos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
+                "INSERT OR REPLACE INTO videos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
             if(old==null || !old.substring(0,old.lastIndexOf(':')).equals(version)
                     || Long.parseLong(old.substring(old.lastIndexOf(':')+1))>Long.parseLong(stamp.substring(stamp.lastIndexOf(':')+1))) {
                 db.delete("videos","volume=?",new String[]{volume});
                 fetch(insert,uri,version,null,null);
             } else {
                 Delta delta=new Delta();
-                try(Cursor local=db.rawQuery("SELECT id,generation FROM videos WHERE volume=?",new String[]{volume})) {
-                    while(local.moveToNext())delta.previous.put(local.getLong(0),local.getLong(1));
+                try(Cursor local=db.rawQuery("SELECT id,generation,bytes FROM videos WHERE volume=?",new String[]{volume})) {
+                    while(local.moveToNext())delta.remember(local.getLong(0),local.getLong(1),local.getLong(2));
                 }
-                // Reading the two small columns also detects deletions, which lack a generation event.
+                // A provider may report an edit before advancing its generation.
                 try(Cursor current=resolver.query(uri,STAMPS,null,null,null)) {
                     if(current==null)throw new IllegalStateException("Missing media cursor");
                     while(current.moveToNext()) {
                         check();
-                        delta.visit(current.getLong(0),current.getLong(1));
+                        delta.visit(current.getLong(0),current.getLong(1),current.getLong(2));
                     }
                 }
                 for(long id:delta.previous.keySet())
@@ -161,7 +242,7 @@ final class MediaIndex implements AutoCloseable {
                     else if(c.getType(i)==Cursor.FIELD_TYPE_INTEGER)insert.bindLong(i+1,c.getLong(i));
                     else insert.bindString(i+1,c.getString(i));
                 }
-                insert.bindString(14,version);
+                insert.bindString(16,version);
                 insert.executeInsert();
                 fetched++;
             }

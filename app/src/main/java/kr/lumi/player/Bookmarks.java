@@ -67,6 +67,9 @@ final class Bookmarks {
     }
 
     Mark sameSecond(int ms) {
+        // Multiple legacy marks may share a second. Prefer the exact one if available.
+        Mark exact=entries.get(ms);
+        if(exact!=null)return exact;
         Map.Entry<Integer,Mark> first=entries.ceilingEntry(ms-ms%1000);
         return first!=null && first.getKey()/1000==ms/1000?first.getValue():null;
     }
@@ -84,7 +87,10 @@ final class Bookmarks {
     // Merging a named backup into an older time-only set can fill missing fields.
     // Never discard a local note or attach a cache token from another device.
     boolean merge(Mark incoming) {
-        Mark old=entries.get(incoming.ms);
+        return mergeAt(sameSecond(incoming.ms),new Mark(incoming.ms,incoming.name,incoming.memo,""));
+    }
+
+    private boolean mergeAt(Mark old,Mark incoming) {
         if(old==null) {
             entries.put(incoming.ms,incoming);
             return true;
@@ -126,7 +132,8 @@ final class Bookmarks {
         edit.remove(TIMES+from).remove(DETAILS+from);
         if(to.isEmpty())return;
         Bookmarks target=read(prefs,to);
-        for(Mark mark:read(prefs,from).entries.values())target.merge(mark);
+        // A local move must preserve every legacy offset and its own cached preview.
+        for(Mark mark:read(prefs,from).entries.values())target.mergeAt(target.entries.get(mark.ms),mark);
         target.stage(edit,to);
     }
 

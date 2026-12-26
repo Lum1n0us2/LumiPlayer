@@ -50,10 +50,15 @@ final class BackupChecks {
 
     // Verify schema checks independently of the accidental-corruption checksum.
     private static String envelope(JSONObject data) throws Exception {
-        byte[] sha=MessageDigest.getInstance("SHA-256").digest(data.toString().getBytes(StandardCharsets.UTF_8));
+        return envelope(data,3);
+    }
+
+    static String envelope(JSONObject data,int version) throws Exception {
+        String payload=version==1?data.toString():version+"\n"+data;
+        byte[] sha=MessageDigest.getInstance("SHA-256").digest(payload.getBytes(StandardCharsets.UTF_8));
         StringBuilder digest=new StringBuilder();
         for(byte b:sha)digest.append(String.format("%02x",b&255));
-        return new JSONObject().put("format","LumiPlayer").put("version",1)
+        return new JSONObject().put("format","LumiPlayer").put("version",version)
                 .put("data",data).put("sha256",digest.toString()).toString();
     }
 
@@ -146,7 +151,7 @@ final class BackupChecks {
             assert unlinked.added==0 && unlinked.duplicates==0 && unlinked.unlinked==9;
         }
         for(String broken:List.of("{}",text.substring(0,text.length()-1),text+"x",
-                text.replace("LumiPlayer","Other"),text.replace("\"version\":1","\"version\":2"),
+                text.replace("LumiPlayer","Other"),text.replace("\"version\":3","\"version\":4"),
                 text.replace("41111","41112"),"[".repeat(1000)))
             reject(target,rows,current,broken);
         for(String key:List.of("appLock","showHidden","caption:uri:A","folderOptions","retentionDays","history")) {

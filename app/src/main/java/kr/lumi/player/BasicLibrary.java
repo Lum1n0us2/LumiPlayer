@@ -503,7 +503,7 @@ final class BasicLibrary extends LinearLayout {
             owner.thumbnailInfo(false);
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 1.2.0 (v23)",null,null);
+            addSetting("버전 기록","LumiPlayer 1.2.1 (v24)",null,null);
         } else if(level==CONTROLS) {
             controlSettings();
         } else {

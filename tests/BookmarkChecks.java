@@ -27,6 +27,15 @@ final class BookmarkChecks {
         plan.apply(edit);
         edit.apply();
     }
+    // Recreate the original envelopes, before backups included relinking hints.
+    private static String legacy(String text,int version) throws Exception {
+        JSONObject file=new JSONObject(text);
+        assert file.getInt("version")==3;
+        JSONObject data=file.getJSONObject("data");
+        assert data.remove("hints")!=null;
+        return BackupChecks.envelope(data,version);
+    }
+
     private static void loops() {
         assert Bookmarks.loopError(true,3123,8000,-1,-1)==null;
         assert Bookmarks.loopError(false,3623,8000,3123,-1)==null;
@@ -61,7 +70,7 @@ final class BookmarkChecks {
         JSONArray library=new JSONArray().put(new JSONObject().put("id","A")
                 .put("name","영상.mp4").put("path","Movies/").put("size",500).put("duration",8));
         JSONObject web=new JSONObject();
-        String v1=Backup.export(prefs,library,web,Backup.BOOKMARKS);
+        String v1=legacy(Backup.export(prefs,library,web,Backup.BOOKMARKS),1);
         assert new JSONObject(v1).getInt("version")==1;
         int ms=marks.sameSecond(3999).ms;
         marks.entries.put(ms,new Mark(ms,TITLE,NOTE,TOKEN));
@@ -83,7 +92,7 @@ final class BookmarkChecks {
         assert cache.get(TOKEN,false,()->null)==null && cache.bytes()==0;
         assert Bookmarks.read(disk.preferences(),"A").entries.get(ms).memo.equals(NOTE);
 
-        String v2=Backup.export(prefs,library,web,Backup.BOOKMARKS);
+        String v2=legacy(Backup.export(prefs,library,web,Backup.BOOKMARKS),2);
         assert new JSONObject(v2).getInt("version")==2 && !v2.contains(TOKEN);
         SharedPreferences restored=new HistoryChecks().preferences();
         apply(Backup.preview(restored,library,web,v1),restored);

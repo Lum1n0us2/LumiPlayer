@@ -38,11 +38,15 @@ function openPlaylists(ids) {
   };
   if(adding)$('#panel form').onsubmit=e=>{
     e.preventDefault();
-    const name=e.target.querySelector('input').value.trim();
-    if(!name || saved.some(list=>list.name===name)) {
-      $('#panel [role=alert]').textContent=name?'이미 있는 이름입니다.':'이름을 입력하세요.';
-      return;
-    }
+    const raw=e.target.querySelector('input').value,name=raw.trim();
+    const alert=$('#panel [role=alert]');
+    if(!name)return alert.textContent='이름을 입력해 주세요.';
+    if(name.length>80)return alert.textContent='이름은 80자 이내로 입력해 주세요.';
+    if(name.includes('://') || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(raw))
+      return alert.textContent='이름에 URL이나 제어 문자를 넣을 수 없습니다.';
+    const key=name.normalize('NFC').toLowerCase();
+    if(saved.some(list=>list.name.normalize('NFC').toLowerCase()===key))
+      return alert.textContent='이미 있는 이름입니다.';
     const list={name,items:[]};
     saved.push(list);
     add(list);
@@ -54,13 +58,16 @@ function openPlaylists(ids) {
     const items=visibleItems(list).map(item=>{
       const video=byId(item.id);
       const available=video && listed(video);
-      if(available)ids.push(item.id);
-      const name=available?video.name:'연결할 수 없는 영상';
-      return `<li>${escapeHtml(name)}${available?'':'<small>재생 불가 · 건너뜀</small>'}</li>`;
+      if(!available)return '<li>연결할 수 없는 영상<small>재생 불가 · 건너뜀</small></li>';
+      ids.push(item.id);
+      return `<li><button data-saved-index="${ids.length-1}">${escapeHtml(video.name)}</button></li>`;
     });
     dialog(escapeHtml(list.name),`<ol class="savedTracks">${items.join('')}</ol><div class="confirm">
-      <button id="deleteList">목록 삭제</button><button class="primary" id="playList" ${ids.length?'':'disabled'}>재생</button></div>`);
-    $('#playList').onclick=()=>{hidePanel();startQueue(ids,0,0,true)};
+      <button id="deleteList">목록 삭제</button><button class="primary" id="playList" ${ids.length?'':'disabled'}>처음부터 재생</button></div>`);
+    $('#playList').onclick=()=>requestBrowserQueue(ids,0,{fromSaved:true,position:0});
+    for(const row of document.querySelectorAll('#panel [data-saved-index]')) {
+      row.onclick=()=>requestBrowserQueue(ids,+row.dataset.savedIndex,{fromSaved:true});
+    }
     $('#deleteList').onclick=()=>{
       dialog('재생목록을 삭제할까요?',`<p>원본 동영상은 유지됩니다.</p><div class="confirm">
         <button data-action="close">취소</button><button id="confirmDeleteList" class="primary">삭제</button></div>`);
@@ -71,6 +78,23 @@ function openPlaylists(ids) {
 
 const playedQueue=[],failedTracks=new Set();
 let repeatQueue=false,shuffleQueue=false,savedQueue=false,orderedQueue=[];
+function requestBrowserQueue(ids,at,{fromSaved=false,position,resume=false}) {
+  const v=byId(ids[at]);
+  if(!v || !playableId(v.id))return;
+  // Row zero still uses its checkpoint. Only an explicit start overrides it.
+  position??=resumePosition(v);
+  const play=seconds=>{
+    if(!$('#shade').hidden)hidePanel();
+    startQueue(ids,at,seconds,fromSaved);
+  };
+  if(resume || prefs.autoResume || position<1)return play(position);
+  // Keep the saved order until a choice is confirmed. Closing the dialog changes nothing.
+  dialog('이어서 재생할까요?',`<p>${escapeHtml(v.name)}<br>${time(position)}에서 멈췄습니다.</p>
+    <div class="confirm"><button data-action="restart">처음부터</button>
+    <button class="primary" data-action="continue">이어보기</button></div>`);
+  $('#panel [data-action=restart]').onclick=()=>play(0);
+  $('#panel [data-action=continue]').onclick=()=>play(position);
+}
 function resetQueue() {
   playedQueue.length=0;
   failedTracks.clear();

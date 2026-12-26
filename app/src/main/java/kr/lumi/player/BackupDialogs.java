@@ -15,6 +15,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
@@ -26,6 +27,8 @@ final class BackupDialogs {
     private final MainActivity owner;
     private final SharedPreferences options;
     private final Executor worker;
+    private final RestorePicker picker;
+    private int generation;
     private String output;
     private boolean opening,busy;
     private JSONObject web;
@@ -35,6 +38,12 @@ final class BackupDialogs {
         this.owner=owner;
         this.options=options;
         this.worker=worker;
+        picker=new RestorePicker(owner);
+    }
+
+    void pause() {
+        generation++;
+        picker.dismiss();
     }
 
     private void message(String text) {
@@ -79,7 +88,9 @@ final class BackupDialogs {
     }
     private void confirmExport(int mask) {
         new AlertDialog.Builder(owner).setTitle("백업 내용 확인")
-                .setMessage(summary(mask)+"\n\n현재 목록에 보이는 영상의 정보만 포함합니다. 원본 영상, 인증 정보, 파일 접근 권한은 제외됩니다.\n\n암호화되지 않은 JSON 파일입니다. 안전한 위치를 선택하세요.")
+                .setMessage(summary(mask)+(mask==Backup.SETTINGS?"":
+                        "\n\n현재 목록에 있는 영상만 포함합니다. 나중에 영상을 찾을 수 있도록 파일명 해시, 크기와 길이를 저장합니다.")
+                        +"\n\n영상 원본, 파일 경로, 인증 정보와 접근 권한은 제외됩니다. 암호화되지 않은 JSON 파일이므로 안전한 위치를 선택하세요.")
                 .setNegativeButton("취소",null)
                 .setPositiveButton("저장 위치 선택",(d,i)->{
                     working("백업을 준비하고 있습니다.");
@@ -145,24 +156,64 @@ final class BackupDialogs {
         }
     }
     private void preview(String file,Backup.Plan plan) {
+        int linked=plan.links.chosen.size(),remaining=plan.links.missing.size()-linked;
+        String status=linked==0?"":"\n직접 연결한 영상 "+linked+"개";
+        if(remaining>0)status+="\n\n영상 "+remaining+"개를 찾지 못했습니다. ‘영상 연결’에서 직접 선택하거나 해당 기록을 건너뛸 수 있습니다.";
         AlertDialog.Builder dialog=new AlertDialog.Builder(owner).setTitle("복원 미리보기")
-                .setMessage(summary(plan.mask)+"\n\n추가 "+plan.added+"건   ·   중복 "+plan.duplicates+"건   ·   연결 불가 "+plan.unlinked+"건\n\n기존 항목과 병합합니다. 변경되는 설정도 추가 건수에 포함됩니다. 연결할 수 없는 영상은 건너뜁니다.")
+                .setMessage(summary(plan.mask)+"\n\n추가 "+plan.added+"건  ·  중복 "+plan.duplicates+"건  ·  미연결 "+plan.unlinked+"건"
+                        +status+"\n\n기존 항목과 병합합니다. 변경되는 설정도 추가 건수에 포함됩니다.")
                 .setNegativeButton(plan.added==0?"닫기":"취소",null);
-        if(plan.added>0)dialog.setPositiveButton("병합하여 복원",(d,i)->{
+        if(!plan.links.missing.isEmpty()) {
+            dialog.setNeutralButton(remaining>0?"영상 연결":"연결 검토",(d,i)->sources(file,plan));
+        }
+        if(plan.added>0)dialog.setPositiveButton("복원",(d,i)->{
+            int started=generation;
             working("백업을 병합하고 있습니다.");
             worker.execute(()->{
                 try {
-                    Backup.Plan current=Backup.preview(options,owner.backupRows(),web,file);
-                    if(plan.added!=current.added || plan.duplicates!=current.duplicates || plan.unlinked!=current.unlinked) {
-                        deliver(()->preview(file,current));
-                        return;
-                    }
-                    owner.runOnUiThread(()->owner.whenActive(()->stage(current)));
+                    Backup.Plan current=Backup.preview(options,owner.backupRows(),web,file,plan.links.chosen);
+                    boolean same=plan.links.missing.keySet().equals(current.links.missing.keySet())
+                            && plan.added==current.added && plan.duplicates==current.duplicates
+                            && plan.unlinked==current.unlinked;
+                    owner.runOnUiThread(()->owner.whenActive(()->{
+                        if(started==generation && same)stage(current);
+                        else {done();preview(file,current);}
+                    }));
                 } catch(Exception e){deliver(()->message("복원을 취소했습니다. 백업과 현재 목록을 다시 확인하세요."));}
             });
         });
         dialog.show();
     }
+    private void sources(String file,Backup.Plan plan) {
+        picker.sources(plan.links.missing.values(),source->{
+            int started=generation;
+            working("현재 목록에서 연결할 영상을 찾고 있습니다.");
+            worker.execute(()->{
+                try {
+                    var choices=plan.links.candidates(source,owner.backupRows());
+                    deliver(()->{
+                        if(generation!=started){preview(file,plan);return;}
+                        picker.candidates(source,choices,ref->{
+                            Map<String,String> next=new HashMap<>(plan.links.chosen);
+                            if(ref==null)next.remove(source.ref);
+                            else next.put(source.ref,ref);
+                            review(file,next);
+                        },()->sources(file,plan));
+                    });
+                } catch(Exception e){deliver(()->message("영상 목록을 다시 확인하세요. 변경한 항목이 없습니다."));}
+            });
+        },()->preview(file,plan));
+    }
+    private void review(String file,Map<String,String> choices) {
+        working("선택한 연결을 확인하고 있습니다.");
+        worker.execute(()->{
+            try {
+                Backup.Plan updated=Backup.preview(options,owner.backupRows(),web,file,choices);
+                deliver(()->preview(file,updated));
+            } catch(Exception e){deliver(()->message("목록이 변경됐습니다. 백업을 다시 열어 주세요. 변경한 항목이 없습니다."));}
+        });
+    }
+
     private String pendingPatch(Backup.Plan plan) throws Exception {
         JSONObject merged=new JSONObject(web.toString());
         for(String key:new String[]{"preferences","video-state"}) {

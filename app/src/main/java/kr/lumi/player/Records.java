@@ -33,6 +33,7 @@ final class Records implements SharedPreferences {
     private LumiDatabase db;
     private Map<String,Object> verified;
     private Function<String,String> locate;
+    private volatile WeakReference<Map<String,VideoLibrary.Target>> media;
     private boolean scheduled,disabled,full=true;
     private final Set<String> pending=new HashSet<>();
 
@@ -57,6 +58,7 @@ final class Records implements SharedPreferences {
     static void scanned(SharedPreferences prefs,Map<String,VideoLibrary.Target> sources) {
         if(!(prefs instanceof Records records))return;
         WeakReference<Map<String,VideoLibrary.Target>> index=new WeakReference<>(sources);
+        records.media=index;
         records.catalog(key->{
             Map<String,VideoLibrary.Target> current=index.get();
             VideoLibrary.Target item=current==null?null:current.get(key);
@@ -245,7 +247,19 @@ final class Records implements SharedPreferences {
         final Editor edit=legacy.edit();
         final Set<String> checkpoints=new HashSet<>();
         boolean rebuild;
+        // Commit the creation token with the first saved setting, bookmark,
+        // playlist or checkpoint, including edits made just before process exit.
+        private void remember(String source) {
+            if(source==null || media==null || legacy.contains(MediaIdentity.PREFIX+source))return;
+            Map<String,VideoLibrary.Target> rows=media.get();
+            VideoLibrary.Target row=rows==null?null:rows.get(source);
+            if(row!=null && row.identity!=null)edit.putString(MediaIdentity.PREFIX+source,row.identity);
+        }
         private Editor touch(String key) {
+            remember(MediaIdentity.source(key));
+            return track(key);
+        }
+        private Editor track(String key) {
             if(key.startsWith("position:") || key.startsWith("seen:") || key.startsWith("status:"))
                 checkpoints.add(RecordImage.source(key));
             else if(RecordImage.tracked(key))rebuild=true;
@@ -254,10 +268,14 @@ final class Records implements SharedPreferences {
         public Editor putInt(String k,int v) {edit.putInt(k,v);return touch(k);}
         public Editor putLong(String k,long v) {edit.putLong(k,v);return touch(k);}
         public Editor putFloat(String k,float v) {edit.putFloat(k,v);return touch(k);}
-        public Editor putString(String k,String v) {edit.putString(k,v);return touch(k);}
+        public Editor putString(String k,String v) {
+            if(SavedPlaylists.KEY.equals(k))MediaIdentity.playlist(v,this::remember);
+            edit.putString(k,v);
+            return touch(k);
+        }
         public Editor putStringSet(String k,Set<String> v) {edit.putStringSet(k,v);return touch(k);}
         public Editor putBoolean(String k,boolean v) {edit.putBoolean(k,v);return touch(k);}
-        public Editor remove(String k) {edit.remove(k);return touch(k);}
+        public Editor remove(String k) {edit.remove(k);return track(k);}
         public Editor clear() {edit.clear();rebuild=true;return this;}
         public void apply() {publish(false);}
         public boolean commit() {return publish(true);}

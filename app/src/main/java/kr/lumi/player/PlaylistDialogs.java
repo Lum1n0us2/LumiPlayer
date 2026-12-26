@@ -76,7 +76,7 @@ final class PlaylistDialogs {
         EditText name=new EditText(owner);
         name.setHint("재생목록 이름");
         name.setSingleLine();
-        name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});
+        name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(SavedPlaylists.NAME_LIMIT)});
         int gap=Math.round(22*owner.getResources().getDisplayMetrics().density);
         AlertDialog prompt=dialog("새 재생목록").setPositiveButton("저장",null)
                 .setNegativeButton("취소",null).create();
@@ -86,8 +86,9 @@ final class PlaylistDialogs {
         prompt.show();
         name.requestFocus();
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            String text=name.getText().toString().trim();
+            String text=SavedPlaylists.trimName(name.getText().toString());
             if(text.isEmpty())name.setError("이름을 입력해 주세요.");
+            else if(!SavedPlaylists.validName(text))name.setError("이름에 URL이나 제어 문자를 넣을 수 없습니다.");
             else if(!save(text,true,items))name.setError("같은 이름의 목록이 있습니다.");
             else prompt.dismiss();
         });
@@ -122,12 +123,12 @@ final class PlaylistDialogs {
         AlertDialog.Builder builder=dialog(list.name).setNegativeButton("목록",(d,i)->open(java.util.Collections.emptyList()))
                 .setNeutralButton("관리",(d,i)->manage(list,keys,labels));
         if(keys.isEmpty())builder.setMessage("저장한 동영상이 없습니다.");
-        else builder.setItems(labels,(d,i)->play(keys,i))
-                .setPositiveButton("처음부터 재생",(d,i)->play(keys,0));
+        else builder.setItems(labels,(d,i)->play(keys,i,PlaybackHistory.Start.DEFAULT))
+                .setPositiveButton("처음부터 재생",(d,i)->play(keys,0,PlaybackHistory.Start.RESTART));
         active=builder.show();
     }
 
-    private void play(List<String> keys,int index) {
+    private void play(List<String> keys,int index,PlaybackHistory.Start policy) {
         Set<String> visible=new HashSet<>(owner.queueCandidates());
         List<String> order=new ArrayList<>(keys);
         order.removeIf(id->!visible.contains(id));
@@ -139,7 +140,7 @@ final class PlaylistDialogs {
             if(index--<=0)break;
             if(visible.contains(id))position++;
         }
-        owner.playSaved(order.get(position%order.size()),order);
+        owner.playSaved(order.get(position%order.size()),order,policy);
     }
 
     private void manage(SavedPlaylists.Playlist list,List<String> keys,String[] labels) {

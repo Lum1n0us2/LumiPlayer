@@ -351,15 +351,10 @@ function playVideo(v,resume=false,position=resumePosition(v)) {
   if(v.status===COMPLETED || (v.duration && position>=v.duration))position=0;
   // Freeze the order before play date, progress or favorites can change it.
   const files=visibleFiles.includes(v)?visibleFiles.filter(listed):videos.filter(listed).sort(compare);
-  playlist=files.map(item=>item.id);
-  if(!playlist.includes(v.id))playlist=[v.id];
-  if(android)return android.play(v.id,Math.round(position*1000),JSON.stringify(playlist),resume);
-  if(!resume && !prefs.autoResume && position>=1) {
-    return dialog('이어서 재생할까요?',`<p>${escapeHtml(v.name)}<br>${time(position)}에서 멈췄습니다.</p>
-      <div class="confirm" data-id="${escapeHtml(v.id)}"><button data-action="restart">처음부터</button>
-      <button class="primary" data-action="continue">이어보기</button></div>`);
-  }
-  startQueue(playlist,playlist.indexOf(v.id),position);
+  let ids=files.map(item=>item.id);
+  if(!ids.includes(v.id))ids=[v.id];
+  if(android)return android.play(v.id,Math.round(position*1000),JSON.stringify(ids),resume);
+  requestBrowserQueue(ids,ids.indexOf(v.id),{resume,position});
 }
 function playPrivate(v) {
   if(!v || !listed(v) || temporary(v.id))return;
