@@ -1,5 +1,8 @@
 // Lucide icons, see LICENSE-lucide.txt
 const paths={
+  "FramePrev":"<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M9 9v6m7-6-4 3 4 3'/>",
+  "FrameNext":"<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M15 9v6M8 9l4 3-4 3'/>",
+  "Camera":"<path d='M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z'/><circle cx='12' cy='13' r='4'/>",
   "Playlist": "<path d='M3 5h17M3 11h9M3 17h6M16 12v9l6-4.5z'/>",
   "Copy": "<rect x='8' y='8' width='13' height='13' rx='2'/><path d='M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1'/>",
   "Move": "<path d='M22 9V7a2 2 0 0 0-2-2h-8L9 2H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7M12 14h10m-4-4 4 4-4 4'/>",

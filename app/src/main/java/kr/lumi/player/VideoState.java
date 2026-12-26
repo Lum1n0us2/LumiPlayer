@@ -5,14 +5,11 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONException;
 
-import java.util.HashSet;
-import java.util.Set;
-
 /** Change the identity only after a provider-confirmed rename or verified move.
  * The WebView can be absent for a whole session, so queue its changes on disk too. */
 final class VideoState {
     private static final String CHANGES="fileChanges";
-    private static final String[] KEYS={"bookmarks:", "seen:", "position:", "status:",
+    private static final String[] KEYS={"seen:", "position:", "status:",
             "speed:", "aspect:", "caption:sync:", "audio:sync:", "audio:track:",
             "caption:choice:", "caption:uri:", "caption:name:"};
 
@@ -22,17 +19,14 @@ final class VideoState {
         if(from.equals(to))return;
         SharedPreferences.Editor edit=prefs.edit();
         SavedPlaylists.rekey(prefs,edit,from,to);
+        boolean previews=prefs.contains(Bookmarks.DETAILS+from);
+        Bookmarks.move(prefs,edit,from,to);
         for(String prefix:KEYS) {
             String old=prefix+from, next=prefix+to;
             if(!prefs.contains(old))continue;
             edit.remove(old);
             if(to.isEmpty())continue;
             switch(prefix) {
-                case "bookmarks:" -> {
-                    Set<String> marks=new HashSet<>(prefs.getStringSet(old,java.util.Collections.emptySet()));
-                    marks.addAll(prefs.getStringSet(next,java.util.Collections.emptySet()));
-                    edit.putStringSet(next,marks);
-                }
                 case "audio:track:", "caption:choice:", "caption:uri:", "caption:name:" ->
                         edit.putString(next,prefs.getString(old,""));
                 case "seen:" -> edit.putLong(next,prefs.getLong(old,0));
@@ -45,6 +39,7 @@ final class VideoState {
         catch(JSONException invalid) {pending=new JSONArray();}
         pending.put(new JSONArray().put(from).put(to));
         edit.putString(CHANGES,pending.toString()).apply();
+        if(previews)BookmarkCache.changed(prefs);
     }
 
     static synchronized String changes(SharedPreferences prefs) {

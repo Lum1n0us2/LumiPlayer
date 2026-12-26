@@ -13,6 +13,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.ContentObserver;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import androidx.media3.common.VideoSize;
@@ -67,6 +68,10 @@ public final class MainActivity extends Activity {
     private final ExecutorService subtitles=Executors.newSingleThreadExecutor();
     private final ExecutorService frames=Executors.newSingleThreadExecutor();
     private SeekPreview scene;
+    private SceneCapture capture;
+    private static final int WRITE_SCENE=76;
+    private Bitmap pendingScene;
+    private boolean savingScene;
     private long nextBatteryCheck;
     private static final String ORIGIN="https://app.lumi.invalid/";
     private static final String READ=Build.VERSION.SDK_INT>=33
@@ -153,6 +158,7 @@ public final class MainActivity extends Activity {
         options=getSharedPreferences("basicLibrary",0);
         PlaybackHistory.upgrade(options);
         library=new VideoLibrary(getApplicationContext());
+        images.execute(()->BookmarkCache.trim(getApplicationContext()));
         files=new FileActions(this,library,worker,()->scan(null));
         if(state==null)incoming=getIntent();
         root=new FrameLayout(this);
@@ -332,7 +338,7 @@ public final class MainActivity extends Activity {
 
     final class LocalAssets extends WebViewClient {
         static final java.util.regex.Pattern UI_ASSET=java.util.regex.Pattern.compile(
-                "index\\.html|mark\\.svg|(style|layout|recent|density|player-controls)\\.css|(layout|backup|library|icons|player|video-display|view-options|management|playlists)\\.js");
+                "index\\.html|mark\\.svg|(style|layout|recent|density|player-controls)\\.css|(layout|backup|library|icons|scene|player|video-display|view-options|management|playlists)\\.js");
         @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail) {
             if(view==browser && !isDestroyed())useBasicLibrary();
             return true;
@@ -623,8 +629,11 @@ public final class MainActivity extends Activity {
     }
     void thumbnailInfo(boolean clear) {
         images.execute(()->{
-            if(clear)library.cache.clear();
-            long bytes=library.cache.bytes();
+            if(clear) {
+                library.cache.clear();
+                BookmarkCache.clear(getApplicationContext());
+            }
+            long bytes=library.cache.bytes()+BookmarkCache.bytes(getApplicationContext());
             ui.post(()->{
                 if(isDestroyed())return;
                 if(basic!=null)basic.cacheInfo(bytes,clear);
@@ -701,6 +710,17 @@ public final class MainActivity extends Activity {
         whenActive(()->permissionReceived(request,results));
     }
     private void permissionReceived(int request,int[] results) {
+        if(request==WRITE_SCENE) {
+            Bitmap pending=pendingScene;
+            pendingScene=null;
+            if(pending==null)return;
+            if(allowed(Manifest.permission.WRITE_EXTERNAL_STORAGE))saveScene(pending);
+            else {
+                pending.recycle();
+                Toast.makeText(this,"사진 저장 권한이 없어 장면을 저장하지 않았습니다.",Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         files.permissionResult(request,results);
         if(request==ACCESS) {
             requesting=false;
@@ -965,6 +985,47 @@ public final class MainActivity extends Activity {
         if(controller!=null)controller.display(f.mode,rotationLocked,percent,f.adjusted());
         else js("displayChanged("+JSONObject.quote(videoId)+","+state+")");
     }
+    boolean canCapture() {
+        return active && visible && !isDestroyed() && !isFinishing() && !PrivacyGate.locked(this)
+                && !enteringPip && !isInPictureInPictureMode() && video!=null && playback!=null && playback.ready();
+    }
+    void captureBookmark(java.util.function.Consumer<Bitmap> done) {
+        if(capture==null)done.accept(null);
+        else capture.bookmark(done);
+    }
+    void saveScene(Bitmap frame) {
+        if(pendingScene!=null || savingScene) {
+            frame.recycle();
+            Toast.makeText(this,"이전 장면을 저장하고 있습니다.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(Build.VERSION.SDK_INT<29 && !allowed(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+            pendingScene=frame;
+            try {requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},WRITE_SCENE);}
+            catch(RuntimeException denied) {
+                pendingScene=null;
+                frame.recycle();
+                Toast.makeText(this,"사진 저장 권한을 요청할 수 없습니다.",Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        savingScene=true;
+        images.execute(()->{
+            String result;
+            try {
+                String path=SceneGallery.save(getApplicationContext(),frame);
+                result="장면을 저장했습니다.\n"+path;
+            } catch(IOException | RuntimeException | OutOfMemoryError failure) {
+                result="장면 저장에 실패했습니다. 저장 공간과 권한을 확인해 주세요.";
+            } finally {frame.recycle();}
+            String message=result;
+            ui.post(()->{
+                savingScene=false;
+                whenActive(()->Toast.makeText(this,message,Toast.LENGTH_LONG).show());
+            });
+        });
+    }
+
     boolean canPan() {return video!=null && video.frame.canPan();}
 
     void adjustLevel(boolean volume,double distance,boolean first) {
@@ -1179,6 +1240,7 @@ public final class MainActivity extends Activity {
         displayChanged();
         if(visible)video.attach(playback.output());
         captions=new CaptionSession(this,playback,id,options,subtitles);
+        capture=new SceneCapture(this,playback,video,captions);
         root.addView(captions.view,1,new FrameLayout.LayoutParams(-1,-1));
         if(!privateVideo) {
             scene=new SeekPreview(this,item.playbackUri,frames);
@@ -1223,7 +1285,7 @@ public final class MainActivity extends Activity {
         if(video==null || playback==null || !playback.ready())return;
         updatePlaybackOptions();
         boolean playing=playback.playing(),ended=playback.ended();
-        int length=playback.duration(),now=playback.position();
+        int length=playback.duration(),now=playing?playback.position():playback.framePosition();
         if(visible) {
             batteryStatus();
             VideoSize size=playback.output().getVideoSize();
@@ -1239,6 +1301,10 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(clock);
         if(video==null)return;
         updateAutomaticPip(false);
+        if(capture!=null) {
+            capture.close();
+            capture=null;
+        }
         if(scene!=null) {
             scene.dismiss();
             root.removeView(scene);
@@ -1347,6 +1413,11 @@ public final class MainActivity extends Activity {
         if(!playback.ready())return;
         try {
             switch(action) {
+                case "frame":
+                    if(canCapture() && !playback.playing() && (value==1 || value==-1))playback.stepFrame((int)value);
+                    break;
+                case "capture": if(capture!=null)capture.save();break;
+                case "info": if(capture!=null)capture.info();break;
                 case "resume": playback.play();break;
                 case "seek": playback.seek((int)value);break;
                 case "speed": playback.setSpeed((float)value);break;
@@ -1476,6 +1547,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause(){
         active=false;scannedOnResume=false;
+        if(capture!=null)capture.hide();
         ui.removeCallbacks(retention);
         gate.pause();
         if(privateVideo && !choosingCaption)closePlayer();
@@ -1529,7 +1601,10 @@ public final class MainActivity extends Activity {
     }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if(library!=null && !images.isShutdown())images.execute(library.cache::trimMemory);
+        if(library!=null && !images.isShutdown())images.execute(()->{
+            library.cache.trimMemory();
+            BookmarkCache.trim(getApplicationContext());
+        });
     }
     @Override protected void onStop(){
         visible=false;
@@ -1547,6 +1622,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy(){
         gate.destroy();
+        if(pendingScene!=null)pendingScene.recycle();
         waiting.clear();
         if(resumeDialog!=null)resumeDialog.dismiss();
         if(savedLists!=null)savedLists.dismiss();
@@ -1562,7 +1638,9 @@ public final class MainActivity extends Activity {
         if(watching)getContentResolver().unregisterContentObserver(changes);
         files.destroy();
         worker.shutdownNow();
-        images.shutdownNow();
+        // Let a user-confirmed PNG finish publishing even if the Activity is closed.
+        if(savingScene)images.shutdown();
+        else images.shutdownNow();
         subtitles.shutdownNow();
         frames.shutdown();
         ui.removeCallbacksAndMessages(null);

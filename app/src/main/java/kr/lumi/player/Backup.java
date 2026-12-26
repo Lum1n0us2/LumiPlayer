@@ -9,13 +9,11 @@ import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /** Versioned local backup. Preview never writes. The owner commits the validated plan once. */
@@ -24,7 +22,7 @@ final class Backup {
     static final int ALL=SETTINGS|FAVORITES|BOOKMARKS|PLAYLISTS|HISTORY;
     static final int MAX_BYTES=8*1024*1024;
     private static final String FORMAT="LumiPlayer";
-    private static final int VERSION=1;
+    private static final int VERSION=2;
     private static final String[] SECTIONS={"settings","favorites","bookmarks","playlists","history"};
     private static final Pattern REFERENCE=Pattern.compile("[a-f0-9]{64}");
     private static final char[] HEX="0123456789abcdef".toCharArray();
@@ -119,17 +117,21 @@ final class Backup {
         JSONArray favorites=new JSONArray(),bookmarks=new JSONArray(),history=new JSONArray();
         Catalog catalog=new Catalog(mask==SETTINGS?new JSONArray():libraryRows);
         JSONObject state=web.optJSONObject("video-state");
+        // Keep writing the original schema when there are no named marks.
+        int version=1;
         for(Map.Entry<String,String> entry:catalog.refs.entrySet()) {
             String id=entry.getKey(),ref=entry.getValue();
             if((mask&FAVORITES)!=0 && state!=null && state.optJSONObject(id)!=null
                     && Boolean.TRUE.equals(state.optJSONObject(id).opt("favorite")))favorites.put(ref);
-            if((mask&BOOKMARKS)!=0 && options.contains("bookmarks:"+id)) {
-                TreeSet<Integer> values=new TreeSet<>();
-                for(String mark:options.getStringSet("bookmarks:"+id,Collections.emptySet())) {
-                    try {int ms=Integer.parseInt(mark);if(ms>=0)values.add(ms);}
-                    catch(NumberFormatException invalid) { /* Skip malformed legacy marks. */ }
+            if((mask&BOOKMARKS)!=0 && options.contains(Bookmarks.TIMES+id)) {
+                JSONArray values=new JSONArray();
+                for(Bookmarks.Mark mark:Bookmarks.read(options,id).entries.values()) {
+                    if(mark.annotated()) {
+                        version=VERSION;
+                        values.put(new JSONArray().put(mark.ms).put(mark.name).put(mark.memo));
+                    } else values.put(mark.ms);
                 }
-                if(!values.isEmpty())bookmarks.put(new JSONArray().put(ref).put(new JSONArray(values)));
+                if(values.length()>0)bookmarks.put(new JSONArray().put(ref).put(values));
             }
             if((mask&HISTORY)!=0) {
                 int status=PlaybackHistory.status(options,id);
@@ -155,14 +157,15 @@ final class Backup {
             data.put("playlists",playlists);
         }
         if((mask&HISTORY)!=0)data.put("history",history);
-        String text=envelope(data);
+        String text=envelope(data,version);
         checkBounds(text);
         return text;
     }
 
-    private static String envelope(JSONObject data) throws JSONException {
-        return new JSONObject().put("format",FORMAT).put("version",VERSION).put("data",data)
-                .put("sha256",digest(data.toString())).toString();
+    private static String envelope(JSONObject data,int version) throws JSONException {
+        String payload=version==1?data.toString():version+"\n"+data;
+        return new JSONObject().put("format",FORMAT).put("version",version).put("data",data)
+                .put("sha256",digest(payload)).toString();
     }
 
     // Android's JSONTokener accepts comments, duplicate keys, trailing garbage and
@@ -189,10 +192,10 @@ final class Backup {
         checkBounds(text);
         JSONObject file=new JSONObject(text);
         require(FORMAT.equals(file.opt("format")));
-        if(!Integer.valueOf(VERSION).equals(file.opt("version")))
+        if(!(file.opt("version") instanceof Integer version) || (version!=1 && version!=VERSION))
             throw new IllegalArgumentException("지원하지 않는 백업 버전입니다.");
         JSONObject data=file.getJSONObject("data");
-        require(envelope(data).equals(text));
+        require(envelope(data,version).equals(text));
         int mask=0;
         for(int i=0;i<SECTIONS.length;i++)if(data.has(SECTIONS[i]))mask|=1<<i;
         require(mask!=0 && Integer.bitCount(mask)==data.length());
@@ -215,13 +218,14 @@ final class Backup {
                 }
             }
         }
-        if((mask&BOOKMARKS)!=0)mergeMarks(options,catalog,data.getJSONArray("bookmarks"),plan);
+        if((mask&BOOKMARKS)!=0)mergeMarks(options,catalog,data.getJSONArray("bookmarks"),plan,version);
         if((mask&PLAYLISTS)!=0)mergeLists(options,catalog,data.getJSONArray("playlists"),plan);
         if((mask&HISTORY)!=0)mergeHistory(options,catalog,data.getJSONArray("history"),plan);
         return plan;
     }
 
-    private static void mergeMarks(SharedPreferences options,Catalog catalog,JSONArray entries,Plan plan) throws JSONException {
+    private static void mergeMarks(SharedPreferences options,Catalog catalog,JSONArray entries,
+                                   Plan plan,int version) throws JSONException {
         Set<String> seen=new HashSet<>();
         for(int i=0;i<entries.length();i++) {
             JSONArray row=entries.getJSONArray(i);
@@ -230,18 +234,31 @@ final class Backup {
             JSONArray values=row.getJSONArray(1);
             require(values.length()>0);
             String id=video==null?null:video.getString("id");
-            Set<String> marks=id==null?null:new HashSet<>(options.getStringSet("bookmarks:"+id,Collections.emptySet()));
+            Bookmarks marks=id==null?null:Bookmarks.read(options,id);
+            boolean changed=false;
             int previous=-1;
             for(int j=0;j<values.length();j++) {
-                int mark=(int)integer(values.get(j),0,Integer.MAX_VALUE);
-                require(mark>previous);
-                previous=mark;
-                if(marks==null)plan.unlinked++;
-                else if(!marks.add(Integer.toString(mark)))plan.duplicates++;
-                else {
-                    plan.stage("bookmarks:"+id,marks);
-                    plan.added++;
+                Object value=values.get(j);
+                String name="",memo="";
+                if(value instanceof JSONArray fields) {
+                    require(version>=2 && fields.length()==3 && fields.get(1) instanceof String
+                            && fields.get(2) instanceof String);
+                    name=fields.getString(1);
+                    memo=fields.getString(2);
+                    require(Bookmarks.valid(name,memo) && (!name.isEmpty() || !memo.isEmpty()));
+                    value=fields.get(0);
                 }
+                int ms=(int)integer(value,0,Integer.MAX_VALUE);
+                require(ms>previous);
+                previous=ms;
+                if(marks==null)plan.unlinked++;
+                else if(!marks.merge(new Bookmarks.Mark(ms,name,memo,"")))plan.duplicates++;
+                else {plan.added++;changed=true;}
+            }
+            if(changed) {
+                plan.stage(Bookmarks.TIMES+id,marks.times());
+                Set<String> notes=marks.notes();
+                if(!notes.isEmpty())plan.stage(Bookmarks.DETAILS+id,notes);
             }
         }
     }

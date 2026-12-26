@@ -53,6 +53,7 @@ final class CaptionSession implements Player.Listener {
     private boolean useFile,closed;
     private int request;
     private List<Cue> last;
+    private List<Cue> displayed=Collections.emptyList();
     int delay;
 
     CaptionSession(MainActivity owner,PlaybackService service,String id,SharedPreferences prefs,Executor worker) {
@@ -261,7 +262,17 @@ final class CaptionSession implements Player.Listener {
             }
         }
         if(lines.length()>0)shown.add(new Cue.Builder().setText(lines.toString()).build());
+        displayed=shown;
         view.setCues(shown);
+    }
+
+    boolean showing() {return !displayed.isEmpty();}
+
+    // Re-layout only the displayed cues on the visible video, without the
+    // player's bottom inset. In portrait the live captions may be in a letterbox.
+    void drawScene(android.graphics.Bitmap frame,SceneBounds bounds) {
+        if(!showing())return;
+        SceneImage.drawCaptions(owner,frame,bounds,appearance,displayed);
     }
 
     void changeDelay(int ms) {

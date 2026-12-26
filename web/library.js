@@ -475,6 +475,7 @@ function libraryDelta(updates,removed,access) {
   if(!current)render();
 }
 function hidePanel() {
+  $('#capturedFrame')?.remove();
   if($('#shade').parentElement!==document.body)document.body.append($('#shade'));
   $('#shade').hidden=true;
   lastFocus?.focus({preventScroll:true});
@@ -516,7 +517,8 @@ function navigate(i) {
   render(); window.scrollTo(0,0);
 }
 function back() {
-  if(current && touchLocked)setTouchLock(false);
+  if(barDrag)cancelGesture();
+  else if(current && touchLocked)setTouchLock(false);
   else if(!$('#shade').hidden) hidePanel();
   else if(current && full)playerAction("fullscreen");
   else if(current)exitPlayer();

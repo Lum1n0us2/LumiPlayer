@@ -22,7 +22,7 @@ import java.util.concurrent.Executor;
 /** Each transfer uses a fresh document picker. No tree, path or durable grant is stored. */
 final class BackupDialogs {
     private static final int CREATE=71,OPEN=72;
-    private static final String[] LABELS={"설정","즐겨찾기","북마크","재생목록","재생 기록 포함에 동의합니다"};
+    private static final String[] LABELS={"설정","즐겨찾기","북마크(이름·메모 포함)","재생목록","재생 기록 포함에 동의합니다"};
     private final MainActivity owner;
     private final SharedPreferences options;
     private final Executor worker;

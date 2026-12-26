@@ -97,6 +97,7 @@ function layoutPlayer() {
   // same compact bar as custom layouts when enlarged controls no longer fit.
   let keys=playerSelection();
   if(keys===null && (width<304 || height<262 || (scale>1.1 && width<760)
+      || (paused && !landscape && height<332)
       || (!landscape && width<364 && current.duration>=3600))) {
     keys=['previous-video','next-video','lock','options'];
   }
@@ -108,6 +109,7 @@ function layoutPlayer() {
   controls.toggleAttribute('data-short',height<202);
   controls.toggleAttribute('data-tiny',height<158);
   controls.toggleAttribute('data-small',width<Math.max(260,230*scale));
+  refreshSceneTools();
   if(controls.dataset.layout===key)return;
   controls.dataset.layout=key;
   controls.toggleAttribute('data-custom',compact);
@@ -133,6 +135,13 @@ function playerOverflow() {
   clearTimeout(timer);
   if(document.fullscreenElement===player)player.append($('#shade'));
   const choices=[];
+  const sceneAction=(key,label,symbol)=>choices.push(`<button data-player-command="${key}">${icon(symbol)}${label}</button>`);
+  if(paused && sceneTools.hidden) {
+    sceneAction('frame-prev','이전 프레임','FramePrev');
+    sceneAction('frame-next','다음 프레임','FrameNext');
+  }
+  if(sceneTools.hidden)sceneAction('capture','화면 캡처','Camera');
+  sceneAction('info-scene','재생 정보','Info');
   for(const [key,{control}] of shortcuts) {
     if(control.hidden || control.hasAttribute('data-pinned'))continue;
     const pressed=control.getAttribute('aria-pressed');
@@ -166,10 +175,12 @@ controls.addEventListener('focusin',e=>{
 function captionInset() {
   if(!current || !android?.inset || !player.clientHeight)return;
   const hidden=controls.hidden || controls.classList.contains('off');
-  android.inset(current.id,hidden?0:$('.bottom').offsetHeight/player.clientHeight);
+  const height=$('.bottom').offsetHeight+(sceneTools.hidden?0:sceneTools.offsetHeight+5);
+  android.inset(current.id,hidden?0:height/player.clientHeight);
 }
 if(android) {
   new ResizeObserver(captionInset).observe($('.bottom'));
+  new ResizeObserver(captionInset).observe(sceneTools);
   new MutationObserver(captionInset).observe(controls,{attributes:true,attributeFilter:['class','hidden']});
 }
 function updateLocalTime() {
@@ -306,6 +317,7 @@ function updateClock(seconds) {
   seek.max=current.duration||1;
   seek.value=seconds;
   seek.style.setProperty('--played',(+seek.value/+seek.max*100)+'%');
+  if(paused && !dragging)refreshSceneTools();
 }
 // A requested start, a metadata event and a scrub preview are not proof of playback.
 // Use a separate playhead until the browser starts or the service reports history.
@@ -400,6 +412,7 @@ function nativeOptions(id,prev,next,rate,active) {
   syncButtons();
 }
 function displayTrack(v,position,isPrivate=false) {
+  stopStepping();
   cancelGesture();
   $('#toast').hidden=true;
   if(current)checkpoint();
@@ -495,6 +508,7 @@ function showMediaError(error,file,retry) {
 }
 function exitPlayer(stoppedByAndroid=false) {
   if(!current)return;
+  stopStepping();
   cancelGesture();
   checkpoint();
   clearInterval(checkpointTimer);
@@ -531,6 +545,9 @@ function playerAction(action) {
   if(action==='unlock')return setTouchLock(false);
   if(touchLocked)return;
   if(action==='player-more')return playerOverflow();
+  if(action==='frame-prev' || action==='frame-next')return stepScene(action==='frame-prev'?-1:1);
+  if(action==='capture')return captureScene();
+  if(action==='info-scene')return sceneInfo();
   if(action==='lock')return setTouchLock(true);
   if(action==='exit')return back();
   if(action==='previous-video' || action==='next-video') {
@@ -545,6 +562,7 @@ function playerAction(action) {
   if(action==='rotation')return toggleRotation();
   if(action==='resetZoom')return resetFrame();
   if(action==='toggle') {
+    stopStepping();
     if(android) android.control(paused?'resume':'pause',0);
     else if(paused) playBrowser(); else video.pause();
   }
@@ -643,26 +661,36 @@ function skip(seconds) {
   seekTo(origin+seconds);
   feedback(+seek.value,origin);
 }
-seek.onpointerdown=()=>{dragging=true;reveal()};
+seek.onpointerdown=beginBar;
+seek.onpointermove=moveBar;
+seek.onpointerup=endBar;
+seek.onlostpointercapture=e=>{if(barDrag?.id===e.pointerId)cancelGesture()};
+seek.onkeydown=e=>{
+  if(!current || dragging || touchLocked || !['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(e.key))return;
+  e.preventDefault();
+  skip(e.key==='ArrowLeft' || e.key==='ArrowDown'?-1:1);
+};
 seek.oninput=()=>{
+  if(barDrag || !current || touchLocked)return;
   dragging=true;
   updateClock(+seek.value);
   feedback(+seek.value,playhead,true);
   reveal();
 };
 function commitSeek() {
-  if(!dragging || !current || touchLocked)return;
+  if(barDrag || !dragging || !current || touchLocked)return;
   dragging=false;
   feedback(+seek.value,playhead);
   seekTo(+seek.value);
 }
-seek.onchange=seek.onpointerup=commitSeek;
+seek.onchange=commitSeek;
 
 function clearTap() {
   clearTimeout(pendingTap?.timer);
   pendingTap=null;
 }
 function cancelGesture() {
+  releaseBar();
   endHold();
   clearTimeout(meterTimer);
   meter.hidden=true;
@@ -674,7 +702,7 @@ function cancelGesture() {
   if(seeking && current)updateClock(playhead);
   dragging=false;
   gesture=null;
-  if(seeking && current)reveal();
+  if(seeking && current){refreshSceneTools();reveal()}
 }
 function midpoint() {
   const [a,b]=pointers.values();
@@ -708,7 +736,7 @@ player.addEventListener('touchstart',e=>{
 },{passive:false});
 player.oncontextmenu=e=>e.preventDefault();
 player.onpointerdown=e=>{
-  if(e.button!==0 || !current)return;
+  if(e.button!==0 || !current || barDrag)return;
   if(touchLocked){
     if(!e.target.closest('#unlock'))showUnlock();
     return;
@@ -860,6 +888,7 @@ if(!android) {
   window.addEventListener('pagehide',()=>checkpoint());
 }
 document.onkeydown=e=>{
+  if(e.key==='Escape' && barDrag)return cancelGesture();
   if(e.key==='Escape')return back();
   if(!$('#shade').hidden)return;
   if(touchLocked){

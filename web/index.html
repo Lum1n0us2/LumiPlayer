@@ -86,7 +86,7 @@
           </select>
         </label>
         <label class="setting">
-          <span>최근 앱 미리보기 가리기<small>앱 잠금을 켜면 화면 캡처와 미리보기가 차단되고 PiP를 사용할 수 없습니다.</small></span>
+          <span>최근 앱 미리보기 가리기<small>앱 잠금을 켜면 기기의 스크린샷과 최근 앱 미리보기가 차단되고 PiP를 사용할 수 없습니다.</small></span>
           <input type="checkbox" id="hideRecents" aria-label="최근 앱 미리보기 가리기">
         </label>
       </div>
@@ -142,7 +142,7 @@
         <span>설정 초기화<small>모든 설정을 기본값으로 되돌립니다.</small></span>
       </button>
       <div class="setting" data-icon="Info">
-        <span>버전 기록<small>LumiPlayer 1.1.0 (v21)</small></span>
+        <span>버전 기록<small>LumiPlayer 1.1.1 (v22)</small></span>
       </div>
     </div>
     <div id="settingsCatalog" hidden>
@@ -200,6 +200,13 @@
 </div>
 </div>
 <div class="bottom">
+<div id="sceneTools" role="group" aria-label="장면 탐색과 저장" hidden>
+  <button data-action="frame-prev" data-icon="FramePrev" aria-label="이전 프레임" title="이전 프레임"></button>
+  <output id="sceneTime" aria-label="장면 시각"></output>
+  <button data-action="frame-next" data-icon="FrameNext" aria-label="다음 프레임" title="다음 프레임"></button>
+  <button data-action="capture" data-icon="Camera" aria-label="화면 캡처" title="화면 캡처" aria-haspopup="dialog"></button>
+</div>
+<output id="seekPrecision" hidden></output>
 <button data-action="lock" id="touchLock" data-icon="Lock" aria-label="터치 잠금" title="터치 잠금"></button>
 <span id="clock"></span>
 <div class="audio">
@@ -210,7 +217,7 @@
 <button data-action="options" id="playOptions" data-icon="SlidersHorizontal" aria-label="재생 옵션" title="재생 옵션" aria-haspopup="dialog" hidden></button>
 <button data-action="fullscreen" id="expand" data-icon="Maximize" aria-label="전체 화면"></button>
 </div>
-<input id="seek" aria-label="재생 위치" type="range" min="0" max="1" step="0.1" value="0">
+<input id="seek" aria-label="재생 위치" aria-description="재생 바에서 위로 끌면 더 세밀하게 이동합니다." type="range" min="0" max="1" step="0.001" value="0">
 <div class="transport">
 <button data-action="previous-video" aria-label="이전 영상" data-icon="SkipBack"></button>
 <div class="quickButtons" id="quickStart"></div>
@@ -238,5 +245,6 @@
 <script src="video-display.js"></script>
 <script src="playlists.js"></script>
 <script src="layout.js"></script>
+<script src="scene.js"></script>
 <script src="player.js"></script>
 </body></html>

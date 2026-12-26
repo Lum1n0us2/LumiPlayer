@@ -9,4 +9,6 @@
     <string name="folder_back">←  %1$s</string>
     <string name="folder_videos">폴더  ·  동영상 %1$d개</string>
     <string name="caption_value">%1$d%2$s</string>
+    <string name="seek_precision">1/%1$d  ·  %2$s</string>
+    <string name="scene_path">%1$s  ·  %2$d × %3$d PNG</string>
 </resources>

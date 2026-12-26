@@ -147,7 +147,7 @@ function queueDialog() {
   dialog('재생 대기열',`<div class="queueModes">
     <button id="shuffleQueue" aria-pressed="${shuffleQueue}">랜덤 재생</button>
     <button id="repeatQueue" aria-pressed="${repeatQueue}">전체 반복</button>
-    <button id="saveQueue">목록 저장</button></div>${rows}`);
+    <button id="saveQueue">목록 저장</button><button data-action="info-scene">재생 정보</button></div>${rows}`);
   $('#shuffleQueue').onclick=()=>{
     if(shuffleQueue) {
       playlist=orderedQueue;

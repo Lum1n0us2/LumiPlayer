@@ -41,6 +41,9 @@ final class BasicPlayer extends FrameLayout {
     private int mode;
     private float centerX,centerY,span;
     private final SeekBar bar;
+    private final LinearLayout frames;
+    private final TextView frameTime;
+    private FineSeek drag;
     private final GestureDetector detector;
     private int origin,target,position,duration;
     private boolean playing,tracking,scrubbing,vertical;
@@ -128,32 +131,42 @@ final class BasicPlayer extends FrameLayout {
         expand=button("전체 화면",R.drawable.fullscreen,()->owner.command("fullscreen",fullscreen?0:1));
         info.addView(button("자막 및 오디오",R.drawable.captions,()->owner.command("captions",0)),dp(48),dp(48));
         info.addView(expand,dp(48),dp(48));
+        frames=new LinearLayout(owner);
+        frames.setGravity(Gravity.CENTER);
+        frames.setVisibility(GONE);
+        frames.addView(button("이전 프레임",R.drawable.frame_back,()->owner.command("frame",-1)),dp(48),dp(48));
+        frameTime=label(15);
+        frameTime.setGravity(Gravity.CENTER);
+        frameTime.setSingleLine();
+        frameTime.setTypeface(android.graphics.Typeface.MONOSPACE);
+        frameTime.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        frames.addView(frameTime,dp(126),dp(48));
+        frames.addView(button("다음 프레임",R.drawable.frame_forward,()->owner.command("frame",1)),dp(48),dp(48));
+        frames.addView(button("장면 저장",R.drawable.capture_scene,()->owner.command("capture",0)),dp(48),dp(48));
+        bottom.addView(frames,-1,dp(48));
         bottom.addView(info,stackedInfo);
-        bar=new SeekBar(owner);
+        bar=new SeekBar(owner) {
+            @Override public boolean onTouchEvent(MotionEvent event) {
+                boolean click=tracking && event.getActionMasked()==MotionEvent.ACTION_UP;
+                boolean handled=seekTouch(event);
+                if(click && handled)performClick();
+                return handled;
+            }
+            @Override public boolean performClick() {return super.performClick();}
+        };
         bar.setContentDescription("재생 위치");
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff0066ff));
         bar.setThumbTintList(android.content.res.ColorStateList.valueOf(0xff64a5ff));
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x90ffffff));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onStartTrackingTouch(SeekBar view) {
-                tracking=true;
-                origin=position;
-                removeCallbacks(hide);
-            }
+            @Override public void onStartTrackingTouch(SeekBar view) {}
+            @Override public void onStopTrackingTouch(SeekBar view) {}
             @Override public void onProgressChanged(SeekBar view,int value,boolean user) {
-                if(!user)return;
-                if(tracking) {
-                    showTime(value);
-                    preview(value,true);
-                } else {
+                // Keyboard and accessibility adjustments take effect immediately.
+                if(user && !tracking) {
                     origin=position;
                     seek(value);
                 }
-            }
-            @Override public void onStopTrackingTouch(SeekBar view) {
-                if(!tracking)return;
-                tracking=false;
-                seek(view.getProgress());
             }
         });
         bottom.addView(bar,-1,dp(48));
@@ -245,7 +258,7 @@ final class BasicPlayer extends FrameLayout {
             } else {
                 row.removeView(info);
                 info.setPadding(0,0,0,0);
-                bottom.addView(info,0,stackedInfo);
+                bottom.addView(info,1,stackedInfo);
             }
         }
         super.onMeasure(width,height);
@@ -302,6 +315,7 @@ final class BasicPlayer extends FrameLayout {
         if(!active && holding)endHold();
         duration=Math.max(0,length);
         position=Math.max(0,value);
+        frames.setVisibility(!active && duration>0?VISIBLE:GONE);
         if(!tracking && !scrubbing)showTime(position);
         if(playing==active)return;
         playing=active;
@@ -311,8 +325,12 @@ final class BasicPlayer extends FrameLayout {
     }
     private void showTime(int value) {
         bar.setMax(duration);
-        if(!tracking)bar.setProgress(value);
+        bar.setProgress(value);
+        frameTime.setText(precise(value));
         clock.setText(getResources().getString(R.string.play_time,elapsed(value),elapsed(duration)));
+    }
+    private static String precise(int ms) {
+        return elapsed(ms)+String.format(java.util.Locale.ROOT,".%03d",ms%1000);
     }
     private static String elapsed(int ms) {return DateUtils.formatElapsedTime(ms/1000);}
     private void clearPreview() {preview.setVisibility(GONE);}
@@ -396,6 +414,8 @@ final class BasicPlayer extends FrameLayout {
         hideLevel();
         owner.previewScene(-1,0,false);
         boolean seeking=tracking || scrubbing;
+        drag=null;
+        bar.setPressed(false);
         long now=SystemClock.uptimeMillis();
         MotionEvent cancel=MotionEvent.obtain(now,now,MotionEvent.ACTION_CANCEL,0,0,0);
         detector.onTouchEvent(cancel);
@@ -474,15 +494,35 @@ final class BasicPlayer extends FrameLayout {
         }
         private int clamp(int t) {return Math.max(0,Math.min(t,duration));}
     }
-    @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        // SeekBar also invokes onStopTrackingTouch on cancellation.
-        if(event.getActionMasked()==MotionEvent.ACTION_CANCEL && tracking) {
-            tracking=false;
-            owner.previewScene(-1,0,false);
-            showTime(position);
-            reveal();
+    private boolean seekTouch(MotionEvent event) {
+        if(touchLocked || duration<=0)return false;
+        int action=event.getActionMasked();
+        float x=event.getX()-bar.getPaddingLeft(),y=event.getY();
+        if(action==MotionEvent.ACTION_DOWN) {
+            origin=position;
+            drag=new FineSeek(duration,bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight(),
+                    getResources().getDisplayMetrics().density,x,y);
+            tracking=true;
+            bar.setPressed(true);
+            removeCallbacks(hide);
         }
-        return super.dispatchTouchEvent(event);
+        if(!tracking || drag==null)return true;
+        if(action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_POINTER_DOWN) {
+            cancelInput();
+            return true;
+        }
+        int value=drag.move(x,y);
+        showTime(value);
+        if(action==MotionEvent.ACTION_UP) {
+            tracking=false;
+            drag=null;
+            bar.setPressed(false);
+            seek(value);
+        } else {
+            preview(value,true);
+            if(drag.divisor()>1)clock.setText(getResources().getString(R.string.seek_precision,drag.divisor(),precise(value)));
+        }
+        return true;
     }
     @Override public boolean performClick() {
         super.performClick();
