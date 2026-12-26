@@ -94,6 +94,29 @@ final class VideoLibrary {
         return target==null?null:target.uri;
     }
 
+    private String folderRules;
+    private final Set<String> excluded=new HashSet<>();
+
+    // The scan already applies .nomedia and hidden rules. Recheck explicit
+    // exclusions here as they can change without rebuilding the media index.
+    synchronized boolean listed(String id) {
+        Target t=target(id);
+        if(t==null || t.uri==null)return false;
+        if(ExternalVideo.temporary(id))return true;
+        String rules=prefs.getString("folderOptions","{}");
+        if(!rules.equals(folderRules)) {
+            excluded.clear();
+            try {
+                JSONArray paths=new JSONObject(rules).optJSONArray("excluded");
+                if(paths!=null)for(int i=0;i<paths.length();i++)excluded.add(paths.optString(i));
+                folderRules=rules;
+            } catch(JSONException invalid) {return false;}
+        }
+        if(!prefs.getBoolean("showHidden",false) &&
+                (t.name.startsWith(".") || t.path.startsWith(".") || t.path.contains("/.")))return false;
+        return LibrarySelection.inScope(t.path,"",excluded);
+    }
+
     boolean duplicate(Target current,String name) {
         if(current.uri==null) {
             String parent=current.path.substring(0,current.path.length()-current.name.length()-1);

@@ -47,8 +47,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -115,19 +113,53 @@ public final class MainActivity extends Activity {
             ui.postDelayed(refreshChanges,800);
         }
     };
-    private boolean scannedOnResume;
+    private boolean scannedOnResume,privateVideo;
+    private PrivacyGate gate;
+    private BackupDialogs backups;
+    private Intent incoming;
+    private final java.util.ArrayDeque<Runnable> waiting=new java.util.ArrayDeque<>();
 
-    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    void whenActive(Runnable task) {
+        if(isFinishing() || isDestroyed())return;
+        if(active && !PrivacyGate.locked(this))task.run();
+        else waiting.add(task);
+    }
+
+    void lockScheduleChanged() {
+        if(PrivacyGate.locked(this))pendingPlayback=null;
+        if(playback!=null)playback.scheduleLock();
+    }
+
+    void privacyChanged() {
+        if(ready)js("privacyChanged("+new Bridge().readSettings()+")");
+        pruneHistory();
+    }
+
+    private final Runnable retention=this::pruneHistory;
+    private void pruneHistory() {
+        ui.removeCallbacks(retention);
+        int days=options.getInt("historyDays",0);
+        if(days==0)return;
+        long now=System.currentTimeMillis();
+        int deleted=PlaybackHistory.prune(options,days,now);
+        if(basic!=null && deleted>0)basic.historyChanged();
+        if(ready)js("privacyPrune("+days+","+now+")");
+        if(active)ui.postDelayed(retention,86400000L);
+    }
+
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         options=getSharedPreferences("basicLibrary",0);
         PlaybackHistory.upgrade(options);
         library=new VideoLibrary(getApplicationContext());
         files=new FileActions(this,library,worker,()->scan(null));
-        if(state==null)receiveIntent(getIntent());
+        if(state==null)incoming=getIntent();
         root=new FrameLayout(this);
         posture=new WindowPosture(this,this::layoutWindow);
         root.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->layoutWindow());
+        gate=new PrivacyGate(this,options,root);
+        backups=new BackupDialogs(this,options,worker);
         setContentView(root);
         bound=bindService(new Intent(this,PlaybackService.class),connection,BIND_AUTO_CREATE);
         if(Build.VERSION.SDK_INT>=35) {
@@ -146,6 +178,10 @@ public final class MainActivity extends Activity {
             });
         }
         systemBars();
+    }
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private void buildContent() {
         // Old WebView builds lack parts of the shared stylesheet and can fail
         // during renderer startup. Keep file access and playback independent.
         android.content.pm.PackageInfo provider=WebView.getCurrentWebViewPackage();
@@ -296,7 +332,7 @@ public final class MainActivity extends Activity {
 
     final class LocalAssets extends WebViewClient {
         static final java.util.regex.Pattern UI_ASSET=java.util.regex.Pattern.compile(
-                "index\\.html|mark\\.svg|(style|layout|recent|density|player-controls)\\.css|(layout|library|icons|player|video-display|view-options|management|playlists)\\.js");
+                "index\\.html|mark\\.svg|(style|layout|recent|density|player-controls)\\.css|(layout|backup|library|icons|player|video-display|view-options|management|playlists)\\.js");
         @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail) {
             if(view==browser && !isDestroyed())useBasicLibrary();
             return true;
@@ -311,7 +347,8 @@ public final class MainActivity extends Activity {
                 try {
                     if(path.startsWith("thumb/")) {
                         byte[] data=library.thumbnail(path.substring(6),u.getQueryParameter("v"),"1".equals(u.getQueryParameter("large")));
-                        if(data!=null) return new WebResourceResponse("image/jpeg",null,new ByteArrayInputStream(data));
+                        if(data!=null) return new WebResourceResponse("image/jpeg",null,200,"OK",
+                                java.util.Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(data));
                     }
                     if(UI_ASSET.matcher(path).matches()) {
                         String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?
@@ -351,13 +388,9 @@ public final class MainActivity extends Activity {
         List<String> ids=new ArrayList<>();
         Publication snapshot=published;
         if(snapshot==null)return ids;
-        Set<String> excluded=new HashSet<>();
-        JSONArray paths=folderOptions().optJSONArray("excluded");
-        if(paths!=null)for(int i=0;i<paths.length();i++)excluded.add(paths.optString(i));
         for(int i=0;i<snapshot.rows.length();i++) {
-            JSONObject row=snapshot.rows.optJSONObject(i);
-            String id=row.optString("id"),path=row.optString("path",row.optString("folder")+"/");
-            if(library.find(id)!=null && LibrarySelection.inScope(path,"",excluded))ids.add(id);
+            String id=snapshot.rows.optJSONObject(i).optString("id");
+            if(library.listed(id))ids.add(id);
         }
         return ids;
     }
@@ -368,7 +401,7 @@ public final class MainActivity extends Activity {
 
     String videoTitle(String id) {
         VideoLibrary.Target target=library.target(id);
-        return target==null?"사용할 수 없는 영상":target.name;
+        return target==null || !library.listed(id)?"사용할 수 없는 영상":target.name;
     }
 
     void playlists(List<String> ids) {
@@ -384,7 +417,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        receiveIntent(intent);
+        if(active && !PrivacyGate.locked(this))receiveIntent(intent);
+        else if(Intent.ACTION_VIEW.equals(intent.getAction()))incoming=intent;
     }
 
     private void receiveIntent(Intent intent) {
@@ -575,7 +609,7 @@ public final class MainActivity extends Activity {
             if(revision!=generation || isDestroyed())return;
             published=next;
             boolean restore=playId==null && video==null && playback!=null && playback.backgroundActive()
-                    && library.find(playback.id())!=null;
+                    && active && !PrivacyGate.locked(this) && library.listed(playback.id());
             if(basic!=null) {
                 if(changed)basic.show(rows,access);
                 if(playId!=null)requestBasicVideo(playId);
@@ -635,6 +669,12 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(gate.result(request,result))return;
+        whenActive(()->handleResult(request,result,data));
+    }
+
+    private void handleResult(int request,int result,Intent data) {
+        if(backups.result(request,result,data))return;
         if(request==CAPTION) {
             choosingCaption=false;
             if(captions!=null && captions==captionPickerTarget && result==RESULT_OK && data!=null && data.getData()!=null)
@@ -658,6 +698,9 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(request,permissions,results);
+        whenActive(()->permissionReceived(request,results));
+    }
+    private void permissionReceived(int request,int[] results) {
         files.permissionResult(request,results);
         if(request==ACCESS) {
             requesting=false;
@@ -665,9 +708,78 @@ public final class MainActivity extends Activity {
         }
     }
 
+    JSONArray backupRows() {
+        JSONArray visibleRows=new JSONArray();
+        Publication snapshot=published;
+        if(snapshot!=null)for(int i=0;i<snapshot.rows.length();i++) {
+            JSONObject row=snapshot.rows.optJSONObject(i);
+            if(library.listed(row.optString("id")))visibleRows.put(row);
+        }
+        return visibleRows;
+    }
+    boolean basicMode() {return basic!=null;}
+    void stageRestore(String id,JSONObject patch,java.util.function.Consumer<Boolean> result) {
+        if(basicMode()){result.accept(true);return;}
+        browser.evaluateJavascript("stageRestore("+JSONObject.quote(id)+",JSON.parse("+
+                JSONObject.quote(patch.toString())+"))",value->{
+            if(!isDestroyed())result.accept("true".equals(value));
+        });
+    }
+    void finishRestore(boolean success) {
+        if(basicMode()) {
+            if(success)recreate();
+            return;
+        }
+        browser.evaluateJavascript("finishRestore()",value->{
+            if(success && browser!=null && !isDestroyed()) {
+                ready=false;
+                generation++;
+                browser.reload();
+            }
+        });
+    }
+    void basicPrivacy() {
+        boolean locked=PrivacyGate.enabled(this);
+        String[] entries={"앱 잠금 "+(locked?"끄기":"켜기"),"앱을 벗어난 뒤 잠금",
+                "최근 앱 미리보기 "+(options.getBoolean("hideRecents",false)?"허용":"가리기"),
+                "기록 보관 기간","백업 내보내기","백업 복원","개인정보 보호 안내"};
+        new AlertDialog.Builder(this).setTitle("개인정보 보호와 백업").setItems(entries,(dialog,index)->{
+            switch(index) {
+                case 0: gate.update("appLock",locked?0:1);break;
+                case 1: choosePrivacy("lockMinutes",entries[index],new String[]{"즉시","1분 후","5분 후"},new int[]{0,1,5});break;
+                case 2: gate.update("hideRecents",options.getBoolean("hideRecents",false)?0:1);break;
+                case 3: choosePrivacy("historyDays",entries[index],new String[]{"계속 보관","7일","30일","90일"},new int[]{0,7,30,90});break;
+                case 4: case 5: backups.start(index==4,options.getString("pendingRestore","{}"));break;
+                default: new AlertDialog.Builder(this).setTitle("개인정보 보호 안내")
+                        .setMessage("앱 잠금은 LumiPlayer 화면을 보호합니다. 다른 파일 관리자는 원본 영상에 접근할 수 있습니다. 앱 잠금을 사용하면 화면 캡처와 PiP가 차단됩니다. 즐겨찾기와 화면 배치를 모두 사용하려면 Android System WebView를 업데이트하세요.")
+                        .setPositiveButton("확인",null).show();
+            }
+        }).show();
+    }
+    private void choosePrivacy(String key,String title,String[] labels,int[] values) {
+        int selected=0;
+        for(int i=0;i<values.length;i++)if(values[i]==options.getInt(key,0))selected=i;
+        new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(labels,selected,(d,i)->{
+            d.dismiss();
+            gate.update(key,values[i]);
+        }).show();
+    }
+
     private final class Bridge {
+        @JavascriptInterface public String pendingRestore(){return options.getString("pendingRestore","");}
+        @JavascriptInterface public void acknowledgeRestore(String id){
+            if(id.equals(lastRestore()))options.edit().remove("pendingRestore").apply();
+        }
+        @JavascriptInterface public void playPrivate(String id) {ui.post(()->requestPrivate(id));}
+        @JavascriptInterface public void privacy(String key,int value) {
+            ui.post(()->{if(active && video==null)gate.update(key,value);});
+        }
+        @JavascriptInterface public String lastRestore() {return options.getString("lastRestore","");}
+        @JavascriptInterface public void backup(boolean exporting,String web) {
+            ui.post(()->{if(active && !files.busy() && video==null)backups.start(exporting,web);});
+        }
         @JavascriptInterface public void initialize(boolean rates) {
-            ui.post(()->{published=null;includeRates=rates;ready=true;lastEnvironment=null;layoutWindow();scannedOnResume=false;loadLibrary();});
+            ui.post(()->{published=null;includeRates=rates;ready=true;lastEnvironment=null;layoutWindow();scannedOnResume=false;pruneHistory();loadLibrary();});
         }
         @JavascriptInterface public void thumbnails(boolean clear) {ui.post(()->thumbnailInfo(clear));}
         @JavascriptInterface public void refresh(){ui.post(()->scan(null));}
@@ -717,6 +829,10 @@ public final class MainActivity extends Activity {
             JSONObject data=new JSONObject();
             try {
                 Controls.read(options,data);
+                data.put("appLock",PrivacyGate.enabled(MainActivity.this));
+                data.put("lockMinutes",options.getInt("lockMinutes",0));
+                data.put("hideRecents",options.getBoolean("hideRecents",false));
+                data.put("historyDays",options.getInt("historyDays",0));
                 // Preserve the existing WebView theme until it has been shared with the fallback UI.
                 if(options.contains("theme"))data.put("theme",options.getInt("theme",0));
                 data.put("backgroundAudio",options.getBoolean("backgroundAudio",false));
@@ -758,7 +874,7 @@ public final class MainActivity extends Activity {
                 JSONArray order=new JSONArray(playlist);
                 for(int i=0;i<order.length();i++) {
                     String key=order.optString(i);
-                    if(library.find(key)!=null)ids.add(key);
+                    if(library.listed(key))ids.add(key);
                 }
             } catch(org.json.JSONException ignored) {return;}
             ui.post(()->requestVideo(id,position,ids,resume));
@@ -901,8 +1017,11 @@ public final class MainActivity extends Activity {
     private final ServiceConnection connection=new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name,IBinder binder) {
             playback=((PlaybackService.LocalBinder)binder).service();
+            playback.scheduleLock();
             playback.observe(new PlaybackService.Listener() {
-                @Override public boolean screenVisible() {return visible;}
+                @Override public boolean screenVisible() {
+                    return visible && (active || !PrivacyGate.enabled(MainActivity.this));
+                }
                 @Override public void track(VideoLibrary.Target item,int start) {showVideo(item,start);}
                 @Override public void changed() {sync();}
                 @Override public void historyChanged(String id) {
@@ -937,6 +1056,11 @@ public final class MainActivity extends Activity {
     }
 
     private void failure() {
+        if(privateVideo || playback!=null && playback.privatePlayback()) {
+            closePlayer();
+            if(active)Toast.makeText(this,"기록 없이 재생할 수 없습니다.",Toast.LENGTH_SHORT).show();
+            return;
+        }
         String id=playback==null?videoId:playback.id();
         Throwable error=playback==null?null:playback.failure();
         List<String> order=playback==null?new ArrayList<>():playback.activeOrder();
@@ -975,6 +1099,19 @@ public final class MainActivity extends Activity {
         if(basic==null)js("exitPlayer(true)");
     }
 
+    void requestPrivate(String id) {
+        if(!active || video!=null || resumeDialog!=null || pendingPlayback!=null || openingExternal
+                || !bound || ExternalVideo.temporary(id) || !library.listed(id))return;
+        if(playback==null) {
+            pendingPlayback=()->requestPrivate(id);
+            return;
+        }
+        library.cache.privateMode(true);
+        gate.privateMode(true);
+        privateVideo=true;
+        playback.openPrivate(library,id);
+    }
+
     private void requestBasicVideo(String id) {
         requestVideo(id,0,basic.playbackOrder(id),false);
     }
@@ -987,7 +1124,7 @@ public final class MainActivity extends Activity {
     private void requestVideo(String id,int saved,List<String> order,boolean resume,boolean retry,boolean fromSavedList) {
         if(!active || video!=null || resumeDialog!=null || pendingPlayback!=null || openingExternal)return;
         VideoLibrary.Target item=library.target(id);
-        if(item==null || item.uri==null) {reportError(new java.io.FileNotFoundException(),id,null);return;}
+        if(!library.listed(id)) {reportError(new java.io.FileNotFoundException(),null,null);return;}
         if(!bound) {reportError(null,id,null);return;}
         if(playback==null) {
             pendingPlayback=()->requestVideo(id,saved,order,resume,retry,fromSavedList);
@@ -1016,6 +1153,9 @@ public final class MainActivity extends Activity {
         String id=playback.id();
         if(video!=null)releaseSurface();
         else previousOrientation=getRequestedOrientation();
+        privateVideo=playback.privatePlayback();
+        library.cache.privateMode(privateVideo);
+        gate.privateMode(privateVideo);
         videoId=id;
         lastDisplay=lastOptions=null;
         video=new VideoSurface(this,options.getInt("aspect:"+id,VideoGeometry.FIT),this::displayChanged);
@@ -1033,15 +1173,17 @@ public final class MainActivity extends Activity {
         } else {
             String setup=ExternalVideo.temporary(id) && library.external!=null
                     ?"nativeExternal("+library.external.row()+");":"";
-            js(setup+"nativeTrack("+JSONObject.quote(id)+","+start+","+playback.muted()+")");
+            js(setup+"nativeTrack("+JSONObject.quote(id)+","+start+","+playback.muted()+","+privateVideo+")");
         }
         updatePlaybackOptions();
         displayChanged();
         if(visible)video.attach(playback.output());
         captions=new CaptionSession(this,playback,id,options,subtitles);
         root.addView(captions.view,1,new FrameLayout.LayoutParams(-1,-1));
-        scene=new SeekPreview(this,item.playbackUri,frames);
-        root.addView(scene,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+        if(!privateVideo) {
+            scene=new SeekPreview(this,item.playbackUri,frames);
+            root.addView(scene,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+        }
         nextBatteryCheck=0;
         captions.autoLoad(item);
         if(controller!=null)controller.captionInset();
@@ -1127,6 +1269,11 @@ public final class MainActivity extends Activity {
             touchLocked=false;
             releaseSurface();
             if(playback!=null)playback.release();
+            if(privateVideo) {
+                privateVideo=false;
+                library.cache.privateMode(false);
+                gate.privateMode(false);
+            }
             boolean external=library.external!=null;
             library.external=null;
             if(external && published==null && active && !openingExternal)scan(null);
@@ -1169,7 +1316,7 @@ public final class MainActivity extends Activity {
             int mode=(int)value;
             if(mode<0 || mode>=VideoGeometry.COUNT)return;
             video.select(mode);
-            if(ExternalVideo.temporary(videoId))return;
+            if(privateVideo || ExternalVideo.temporary(videoId))return;
             String key="aspect:"+videoId;
             if(mode==VideoGeometry.FIT)options.edit().remove(key).apply();
             else options.edit().putInt(key,mode).apply();
@@ -1211,7 +1358,7 @@ public final class MainActivity extends Activity {
         return getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
     private boolean allowedPip() {
-        if(!supportsPip())return false;
+        if(privateVideo || PrivacyGate.enabled(this) || !supportsPip())return false;
         try {
             android.app.AppOpsManager ops=getSystemService(android.app.AppOpsManager.class);
             int mode=ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_PICTURE_IN_PICTURE,
@@ -1237,7 +1384,7 @@ public final class MainActivity extends Activity {
     // the normal lifecycle chooses background audio or pause for that same player.
     private void updateAutomaticPip(boolean playing) {
         if(Build.VERSION.SDK_INT<31 || video==null)return;
-        boolean enabled=playing && pipPermitted && Controls.autoPip(options);
+        boolean enabled=playing && !privateVideo && !PrivacyGate.enabled(this) && pipPermitted && Controls.autoPip(options);
         if(!enabled && !autoPipArmed)return;
         int width=video.getWidth(),height=video.getHeight();
         if(enabled==autoPipArmed && width==pipWidth && height==pipHeight)return;
@@ -1260,6 +1407,10 @@ public final class MainActivity extends Activity {
 
     private void enterPip(boolean automatic) {
         if(enteringPip || isInPictureInPictureMode())return;
+        if(privateVideo || PrivacyGate.enabled(this)) {
+            if(!automatic)Toast.makeText(this,"개인정보 보호 중에는 화면 속 화면을 사용할 수 없습니다.",Toast.LENGTH_SHORT).show();
+            return;
+        }
         if(!supportsPip()) {
             if(!automatic)Toast.makeText(this,"이 기기에서는 화면 속 화면을 지원하지 않습니다",Toast.LENGTH_SHORT).show();
             return;
@@ -1304,6 +1455,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed(){
+        if(!active || PrivacyGate.locked(this)){moveTaskToBack(true);return;}
         if(video!=null && touchLocked)setTouchLocked(false);
         else if(video!=null && fullscreen)setFullscreen(false);
         else if(basic!=null && video!=null)command("stop",0);
@@ -1315,11 +1467,6 @@ public final class MainActivity extends Activity {
         super.onStart();
         posture.start();
         visible=true;
-        if(video!=null && playback!=null) {
-            video.attach(playback.output());
-            ui.removeCallbacks(clock);
-            clock.run();
-        }
     }
     private boolean audioInBackground() {
         return playback!=null && playback.backgroundActive() && !isFinishing() && !isInPictureInPictureMode();
@@ -1329,6 +1476,9 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause(){
         active=false;scannedOnResume=false;
+        ui.removeCallbacks(retention);
+        gate.pause();
+        if(privateVideo && !choosingCaption)closePlayer();
         cancelInput();
         if(levels!=null)levels.applyBrightness(false);
         if(video!=null && !enteringPip && !isInPictureInPictureMode() && !autoPipArmed
@@ -1336,8 +1486,28 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onResume(){
-        super.onResume();active=true;systemBars();
+        super.onResume();
+        gate.resume();
+    }
+
+    void resumeContent() {
+        if(active || isDestroyed() || isFinishing())return;
+        active=true;
+        pruneHistory();
+        if(browser==null && basic==null)buildContent();
+        systemBars();
+        if(incoming!=null) {
+            Intent launch=incoming;
+            incoming=null;
+            receiveIntent(launch);
+        }
+        while(active && !waiting.isEmpty())waiting.remove().run();
         pipPermitted=Build.VERSION.SDK_INT>=31 && allowedPip();
+        if(video!=null && playback!=null) {
+            video.attach(playback.output());
+            ui.removeCallbacks(clock);
+            clock.run();
+        }
         startPendingPlayback();
         showPendingError();
         if(video!=null && playback!=null)playback.resumeIfFocused();
@@ -1376,6 +1546,8 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        gate.destroy();
+        waiting.clear();
         if(resumeDialog!=null)resumeDialog.dismiss();
         if(savedLists!=null)savedLists.dismiss();
         viewRevision++;

@@ -55,7 +55,28 @@ final class PlaybackQueueChecks {
         edits();
         shuffleHistory();
         failureBudget();
+        hidden();
         System.out.println("Queue snapshots, drag, enqueue, removal, shuffle history and bounded failure checks passed.");
+    }
+
+    private static void hidden() {
+        PlaybackQueue q=new PlaybackQueue(List.of("a","b","c","d"),"a",true);
+        q.started();
+        q.move(1);
+        q.started();
+        q.mode(PlaybackQueue.SHUFFLE);
+        String nowHidden=q.move(1);
+        q.started();
+        assert q.move(-1).equals("b");
+        q.started();
+        assert q.neighbor(1).equals(nowHidden);
+        assert q.retainListed(id->!id.equals("a") && !id.equals(nowHidden));
+        assert q.current().equals("b") && !q.canMove(-1);
+        assert q.canMove(1) && !q.neighbor(1).equals(nowHidden);
+        q.mode(PlaybackQueue.ALL);
+        assert !q.snapshot().contains("a") && !q.snapshot().contains(nowHidden);
+        assert !q.retainListed(id->!id.equals("b"));
+        assert q.current().equals("b"); // No implicit switch when the current item is hidden.
     }
 
     private static void edits() {

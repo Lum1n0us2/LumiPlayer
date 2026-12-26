@@ -214,7 +214,7 @@ final class FileActions {
             } catch(IOException | RuntimeException e) {
                 if(Build.VERSION.SDK_INT==29 && !granted && e instanceof RecoverableSecurityException) {
                     PendingIntent approval=((RecoverableSecurityException)e).getUserAction().getActionIntent();
-                    owner.runOnUiThread(()->consent(approval));
+                    owner.runOnUiThread(()->owner.whenActive(()->consent(approval)));
                 } else owner.runOnUiThread(this::failure);
             }
         });

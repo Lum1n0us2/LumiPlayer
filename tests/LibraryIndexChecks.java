@@ -46,9 +46,14 @@ final class LibraryIndexChecks {
             }));
             new Thread(stale).start();
             assert started.await(3,TimeUnit.SECONDS);
-            restart.clear();
+            restart.privateMode(true);
             release.countDown();
             assert stale.get()==null;
+            assert restart.get("three",false,LibraryIndexChecks::unexpected)==null;
+            assert restart.bytes()==4 && !new File(root,"three.jpg").exists();
+            restart.privateMode(false);
+            assert restart.get("three",false,()->a)==a;
+            restart.clear();
             assert restart.bytes()==0 && root.list().length==0;
         } finally {
             for(File file:root.listFiles())Files.deleteIfExists(file.toPath());

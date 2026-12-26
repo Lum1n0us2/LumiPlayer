@@ -73,8 +73,10 @@ final class QueueDialog extends BaseAdapter {
     }
 
     private void pickVideo() {
+        if(service.temporary())return;
         List<String> candidates=new ArrayList<>(owner.queueCandidates());
         candidates.remove(service.id());
+        candidates.removeIf(key->!service.available(key));
         if(candidates.isEmpty()) {
             Toast.makeText(owner,"추가할 수 있는 동영상이 없습니다",Toast.LENGTH_SHORT).show();
             return;
@@ -88,6 +90,7 @@ final class QueueDialog extends BaseAdapter {
     }
 
     private void actions(String key,boolean queued) {
+        if(!service.available(key)){refresh();return;}
         if(key.equals(service.id())) {
             choices=builder().setTitle(owner.videoTitle(key))
                     .setItems(new String[]{"순서 변경","대기열에서 빼기"},(d,i)->{
@@ -204,7 +207,7 @@ final class QueueDialog extends BaseAdapter {
     @Override public View getView(int position,View convert,ViewGroup parent) {
         Row row=convert instanceof Row r?r:new Row();
         String key=getItem(position);
-        String title=owner.videoTitle(key);
+        String title=service.available(key)?owner.videoTitle(key):"사용할 수 없는 영상";
         boolean current=key.equals(service.id());
         String state=current?"현재 영상":key.equals(service.nextInQueue())?"다음 영상":"";
         if(!service.available(key))state="파일 없음 · 건너뜀";

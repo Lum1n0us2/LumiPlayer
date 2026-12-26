@@ -48,7 +48,20 @@ function writeLocal(key,data) {
   }
 }
 const prefs=readLocal('preferences');
-if(android?.readSettings)Object.assign(prefs,JSON.parse(android.readSettings()));
+// Authentication belongs to the device. Never take it from a web preference or backup.
+const privacySettings={appLock:false,lockMinutes:0,hideRecents:false,historyDays:0};
+function readPrivacy(values) {
+  if(!record(values))return;
+  for(const key of ['appLock','hideRecents'])if(typeof values[key]==='boolean')privacySettings[key]=values[key];
+  if([0,1,5].includes(values.lockMinutes))privacySettings.lockMinutes=values.lockMinutes;
+  if([0,7,30,90].includes(values.historyDays))privacySettings.historyDays=values.historyDays;
+}
+if(android?.readSettings) {
+  const nativeSettings=JSON.parse(android.readSettings());
+  readPrivacy(nativeSettings);
+  Object.assign(prefs,nativeSettings);
+} else if(!android)readPrivacy({historyDays:readLocal('privacy').historyDays});
+for(const key of Object.keys(privacySettings))delete prefs[key];
 if(![0,1,2,3].includes(prefs.theme))delete prefs.theme;
 for(const key of ['folderSort','display','videoModes','speeds'])if(!record(prefs[key]))delete prefs[key];
 function validOrder(order) {
@@ -101,7 +114,7 @@ function loadHistory() {
   } catch {toast('이전 재생 기록을 불러오지 못했습니다.')}
 }
 function nativeHistory(id,position,seen,status) {
-  if(!serviceHistory || temporary(id))return;
+  if(!serviceHistory || temporary(id) || (privateMode && current?.id===id))return;
   const entry=historyEntry({position,seen,status});
   serviceHistory.set(id,entry);
   const v=byId(id);
@@ -110,7 +123,7 @@ function nativeHistory(id,position,seen,status) {
   if(v && !current){hero=0;render()}
 }
 function save(v) {
-  if(temporary(v.id))return;
+  if(temporary(v.id) || (privateMode && current?.id===v.id))return;
   const item=state[v.id]??={};
   item.favorite=v.favorite;
   // The native service alone checkpoints playback, including during background audio.
@@ -378,7 +391,7 @@ function render(refine=false) {
   renderHero();
   const query=normalized($('#search').value.trim());
   const narrow=refine && previousQuery && query.startsWith(previousQuery);
-  const items=narrow?visibleFiles.filter(v=>matchName(v,query)):
+  const items=narrow?visibleFiles.filter(v=>listed(v) && matchName(v,query)):
     videos.filter(v=>listed(v) && (!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
       && (tab!==2 || v.favorite) && (!query || matchName(v,query)));
   previousQuery=query;
@@ -432,8 +445,10 @@ function indexVideo(v) {
   const saved=state[v.id];
   if(saved?.favorite!==undefined)v.favorite=!!saved.favorite;
   Object.assign(v,serviceHistory?.get(v.id) || historyEntry(saved || v));
+  if(privacySettings.historyDays && v.seen && v.seen<=Date.now()-privacySettings.historyDays*86400000)
+    Object.assign(v,historyEntry({}));
   // Metadata can arrive after playback starts, before the next progress save.
-  if(current?.id===v.id) {
+  if(current?.id===v.id && !privateMode) {
     const {favorite,seen,position,status}=current;
     current=Object.assign(v,{favorite,seen,position,status});
     $('.top b').textContent=v.name;
@@ -446,14 +461,16 @@ function libraryLoaded(data,access) {
   permission=access;
   videoIndex.clear();
   videos=data.map(indexVideo);
+  filterQueue();
   checkFolder();
-  render();
+  if(!privateMode)render();
 }
 function libraryDelta(updates,removed,access) {
   permission=access;
   for(const id of removed)videoIndex.delete(id);
   for(const v of updates)indexVideo(v);
   videos=Array.from(videoIndex.values());
+  filterQueue();
   checkFolder();
   if(!current)render();
 }
@@ -558,7 +575,9 @@ document.addEventListener('click',e=>{
     case 'sort': return optionsPanel();
     case 'apply': applyOptions();break;
     case 'settings': return openSettings();
-    case 'general': case 'catalog': case 'gestures': return settingsSection(a);
+    case 'general': case 'catalog': case 'gestures': case 'privacy': return settingsSection(a);
+    case 'backup-export': case 'backup-import':
+      return android?.backup?.(a==='backup-export',JSON.stringify({preferences:prefs,'video-state':state}));
     case 'choose-theme': return chooseTheme();
     case 'choose-delay': return chooseDelay();
     case 'delay': prefs.hideDelay=i; return saveSettings();
@@ -583,7 +602,10 @@ document.addEventListener('click',e=>{
     case 'move': case 'copy': case 'share': case 'delete': return editSelected(a);
     case 'more':
       menuVideo=v;
-      return panel(`<button data-action="favorite">${icon('Heart',18,v.favorite)}즐겨찾기 ${v.favorite?'해제':'추가'}</button><button data-action="info">${icon('Info',18)}파일 정보</button>`,b);
+      return panel(`<button data-action="favorite">${icon('Heart',18,v.favorite)}즐겨찾기 ${v.favorite?'해제':'추가'}</button>
+        <button data-action="private-play">${icon('Lock',18)}기록 없이 재생</button>
+        <button data-action="info">${icon('Info',18)}파일 정보</button>`,b);
+    case 'private-play': return playPrivate(menuVideo);
     case 'favorite': return toggleFavorite(menuVideo);
     case 'info': return showFileInfo(menuVideo);
     default: if(current) playerAction(a); return;

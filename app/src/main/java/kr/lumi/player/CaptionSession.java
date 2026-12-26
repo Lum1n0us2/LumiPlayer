@@ -63,7 +63,7 @@ final class CaptionSession implements Player.Listener {
         player=service.output();
         syncKey="caption:sync:"+id;
         appearance=new CaptionAppearance(prefs);
-        links=new CaptionLinks(prefs,id);
+        links=new CaptionLinks(prefs,service.privatePlayback()?"once_private":id);
         resolver=owner.getContentResolver();
         access=CaptionLinks.access(resolver);
         delay=prefs.getInt(syncKey,0);

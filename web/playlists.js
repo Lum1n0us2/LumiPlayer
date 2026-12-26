@@ -1,16 +1,23 @@
 'use strict';
 // Android owns playback order and saved lists. The standalone preview has a separate,
 // mutable queue so reordering never changes the saved list or the library.
+function playableId(id) {
+  const v=byId(id);
+  return v && !temporary(id) && listed(v);
+}
 function openPlaylists(ids) {
+  const adding=ids.length>0;
+  ids=ids.filter(playableId);
+  if(adding && (!ids.length || privateMode))return;
   if(android)return android.playlists?.(JSON.stringify(ids));
   const lists=readLocal('saved-playlists').lists;
   const saved=Array.isArray(lists)?lists.filter(list=>typeof list?.name==='string' && Array.isArray(list.items)):[];
-  const adding=ids.length>0;
+  const visibleItems=list=>list.items.filter(item=>item && (!byId(item.id) || playableId(item.id)));
   const create=adding?`<form class="newPlaylist">
     <input maxlength="80" placeholder="새 재생목록 이름" aria-label="새 재생목록 이름" required>
     <button class="primary">저장</button></form><p role="alert"></p>`:'';
   const rows=saved.map((list,i)=>`<button data-list="${i}">${icon(adding?'Plus':'Playlist',20)}
-    <span>${escapeHtml(list.name)}</span><small>${list.items.length}개</small></button>`).join('');
+    <span>${escapeHtml(list.name)}</span><small>${visibleItems(list).length}개</small></button>`).join('');
   dialog(adding?'재생목록에 추가':'저장한 재생목록',create+rows+
     (!adding && !rows?'<p>동영상을 길게 누른 뒤 목록 추가를 선택하세요.</p>':''));
   const store=()=>writeLocal('saved-playlists',{lists:saved});
@@ -44,11 +51,11 @@ function openPlaylists(ids) {
     const i=+button.dataset.list,list=saved[i];
     if(adding)return add(list);
     const ids=[];
-    const items=list.items.map(item=>{
+    const items=visibleItems(list).map(item=>{
       const video=byId(item.id);
       const available=video && listed(video);
       if(available)ids.push(item.id);
-      const name=available?video.name:video?'목록에서 제외한 영상':item.name;
+      const name=available?video.name:'연결할 수 없는 영상';
       return `<li>${escapeHtml(name)}${available?'':'<small>재생 불가 · 건너뜀</small>'}</li>`;
     });
     dialog(escapeHtml(list.name),`<ol class="savedTracks">${items.join('')}</ol><div class="confirm">
@@ -71,13 +78,30 @@ function resetQueue() {
   orderedQueue=[];
 }
 function startQueue(ids,at,position,fromSaved=false) {
+  const visible=ids.filter(playableId);
+  if(!visible.length)return;
   resetQueue();
   savedQueue=fromSaved;
-  playlist=[...ids];
+  playlist=visible;
   muted=false;
-  openTrack(at,position);
+  const next=playlist.indexOf(ids[at]);
+  openTrack(Math.max(0,next),next<0?0:position);
+}
+function filterQueue() {
+  if(!current || android)return;
+  if(!playableId(current.id)) {
+    if(!$('#shade').hidden)hidePanel();
+    exitPlayer();
+    return;
+  }
+  playlist=playlist.filter(playableId);
+  orderedQueue=orderedQueue.filter(playableId);
+  for(let i=playedQueue.length-1;i>=0;i--)if(!playableId(playedQueue[i]))playedQueue.splice(i,1);
+  index=playlist.indexOf(current.id);
 }
 function advanceQueue(direction) {
+  filterQueue();
+  if(!current || privateMode)return false;
   let next=index+direction;
   if(direction<0 && playedQueue.length)next=playlist.indexOf(playedQueue.pop());
   if(next>=playlist.length && repeatQueue)next=0;
@@ -111,7 +135,8 @@ function changeQueue(from,to) {
   queueDialog();
 }
 function queueDialog() {
-  if(!current || android || touchLocked)return;
+  filterQueue();
+  if(!current || android || touchLocked || privateMode)return;
   if(document.fullscreenElement===player)player.append($('#shade'));
   const rows=playlist.map((id,i)=>`<div data-track="${i}" class="queueRow" ${i===index?'aria-current="true"':''}>
     ${i===index?icon('Play',20,true):'<button class="dragTrack" aria-label="순서 변경">'+icon('List',20)+'</button>'}

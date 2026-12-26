@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** A session owns its queue, even when the source is a saved playlist. */
 final class PlaybackQueue {
@@ -35,6 +36,25 @@ final class PlaybackQueue {
     String current() {return order.get(index);}
     List<String> snapshot() {return new ArrayList<>(order);}
     int failures() {return failed.size();}
+
+    // A reopened or edited queue may contain items whose folders have since been hidden.
+    // Drop them from shuffle's backward and forward stacks as well as the visible order.
+    boolean retainListed(Predicate<String> listed) {
+        if(order.isEmpty())return false;
+        String playing=current();
+        if(!listed.test(playing))return false;
+        Set<String> removed=new HashSet<>();
+        for(String key:order)if(!playing.equals(key) && !listed.test(key))removed.add(key);
+        if(removed.isEmpty())return true;
+        order.removeAll(removed);
+        if(normal!=order)normal.removeAll(removed);
+        history.removeAll(removed);
+        forward.removeAll(removed);
+        failed.removeAll(removed);
+        if(removed.contains(lastPlayed))lastPlayed=null;
+        index=order.indexOf(playing);
+        return true;
+    }
 
     // Only confirmed playback belongs in the history. A missing item never becomes "previous".
     void started() {

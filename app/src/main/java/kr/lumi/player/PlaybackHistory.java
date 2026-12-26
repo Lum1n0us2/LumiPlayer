@@ -14,6 +14,13 @@ final class PlaybackHistory {
     static final int UNPLAYED=1, IN_PROGRESS=2, COMPLETE=3;
     private PlaybackHistory() {}
 
+    /** A temporary session never gets a storage key, even for an existing library item. */
+    static String recordId(String id,boolean privatePlayback) {
+        if(privatePlayback || id==null || id.isEmpty() || id.startsWith("once_") || id.indexOf(':')>=0)
+            return null;
+        return id;
+    }
+
     static int position(SharedPreferences prefs,String id) {
         return Math.max(0,prefs.getInt("position:"+id,0));
     }
@@ -56,17 +63,44 @@ final class PlaybackHistory {
         // date retires a dismissal of the previous viewing from the resume banner.
         long seen=System.currentTimeMillis();
         if(seen==prefs.getLong("seen:"+id,0))seen++;
-        prefs.edit().putInt("position:"+id,offset).putInt("status:"+id,state)
-                .putLong("seen:"+id,seen).apply();
+        synchronized(VideoState.class) {
+            prefs.edit().putInt("position:"+id,offset).putInt("status:"+id,state)
+                    .putLong("seen:"+id,seen).apply();
+        }
         return true;
     }
 
     static boolean clear(SharedPreferences prefs,String id) {
-        if(id==null || id.isEmpty() || id.startsWith("once_") || id.indexOf(':')>=0)return false;
+        if(recordId(id,false)==null)return false;
         synchronized(VideoState.class) {
-            prefs.edit().remove("position:"+id).remove("status:"+id).remove("seen:"+id).apply();
+            remove(prefs.edit(),id).apply();
         }
         return true;
+    }
+
+    private static SharedPreferences.Editor remove(SharedPreferences.Editor edit,String id) {
+        return edit.remove("position:"+id).remove("status:"+id).remove("seen:"+id);
+    }
+
+    /** Keep undated legacy entries. Only a known last-played timestamp can expire. */
+    static int prune(SharedPreferences prefs,int days,long now) {
+        if((days!=7 && days!=30 && days!=90) || now<=0)return 0;
+        long cutoff=now-days*86_400_000L;
+        synchronized(VideoState.class) {
+            SharedPreferences.Editor edit=prefs.edit();
+            int count=0;
+            for(var entry:prefs.getAll().entrySet()) {
+                String key=entry.getKey();
+                if(!key.startsWith("seen:") || !(entry.getValue() instanceof Long seen)
+                        || seen<=0 || seen>cutoff)continue;
+                String id=recordId(key.substring(5),false);
+                if(id==null)continue;
+                remove(edit,id);
+                count++;
+            }
+            if(count>0)edit.apply();
+            return count;
+        }
     }
 
     static void merge(SharedPreferences prefs,SharedPreferences.Editor edit,String id,

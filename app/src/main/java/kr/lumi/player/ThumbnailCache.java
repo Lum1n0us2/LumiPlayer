@@ -20,6 +20,12 @@ final class ThumbnailCache {
     private long memoryBytes,diskBytes;
     private boolean initialized;
     private int epoch;
+    private boolean privateMode;
+    synchronized void privateMode(boolean enabled) {
+        if(privateMode==enabled)return;
+        privateMode=enabled;
+        epoch++; // Discard any decode already in flight.
+    }
     private Set<String> valid=java.util.Collections.emptySet();
 
     ThumbnailCache(File directory) {this(directory,8L<<20,96L<<20);}
@@ -89,7 +95,7 @@ final class ThumbnailCache {
         synchronized(loaders[name.hashCode()&1]) {
             int started;
             synchronized(this) {
-                if(!valid.contains(version))return null;
+                if(privateMode || !valid.contains(version))return null;
                 started=epoch;
                 byte[] hit=memory.get(name);
                 if(hit!=null)return hit;

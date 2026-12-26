@@ -49,7 +49,7 @@ final class PlaylistDialogs {
             Set<String> visible=new HashSet<>(owner.queueCandidates());
             for(int i=0;i<labels.length;i++) {
                 SavedPlaylists.Playlist list=lists.get(i);
-                int count=list.titles.size(),missing=count-list.playable(visible::contains).size();
+                int count=entries(list,visible).size(),missing=count-list.playable(visible::contains).size();
                 labels[i]=list.name+"  ·  "+count+"개"+(missing==0?"":"  ·  사용 불가 "+missing+"개");
             }
             builder.setItems(labels,(d,i)->details(lists.get(i)));
@@ -104,32 +104,38 @@ final class PlaylistDialogs {
         return true;
     }
 
+    private List<String> entries(SavedPlaylists.Playlist list,Set<String> visible) {
+        // Keep missing documents removable. Never show their saved names: an
+        // unindexed document could now be in a hidden or inaccessible folder.
+        return list.playable(id->visible.contains(id) || !owner.inLibrary(id));
+    }
+
     private void details(SavedPlaylists.Playlist list) {
-        ArrayList<String> keys=new ArrayList<>(list.titles.keySet());
         Set<String> visible=new HashSet<>(owner.queueCandidates());
+        List<String> keys=entries(list,visible);
         String[] labels=new String[keys.size()];
         for(int i=0;i<keys.size();i++) {
             String id=keys.get(i);
-            String title=visible.contains(id)?owner.videoTitle(id):owner.inLibrary(id)?
-                    "사용 불가 · 제외한 폴더의 영상":"사용 불가 · "+list.titles.get(id);
+            String title=visible.contains(id)?owner.videoTitle(id):"사용할 수 없는 영상";
             labels[i]=(i+1)+".  "+title;
         }
         AlertDialog.Builder builder=dialog(list.name).setNegativeButton("목록",(d,i)->open(java.util.Collections.emptyList()))
                 .setNeutralButton("관리",(d,i)->manage(list,keys,labels));
         if(keys.isEmpty())builder.setMessage("저장한 동영상이 없습니다.");
-        else builder.setItems(labels,(d,i)->play(list,i))
-                .setPositiveButton("처음부터 재생",(d,i)->play(list,0));
+        else builder.setItems(labels,(d,i)->play(keys,i))
+                .setPositiveButton("처음부터 재생",(d,i)->play(keys,0));
         active=builder.show();
     }
 
-    private void play(SavedPlaylists.Playlist list,int index) {
+    private void play(List<String> keys,int index) {
         Set<String> visible=new HashSet<>(owner.queueCandidates());
-        List<String> order=list.playable(visible::contains);
-        if(order.isEmpty()){message("재생할 수 없는 동영상 "+list.titles.size()+"개입니다.");return;}
-        int skipped=list.titles.size()-order.size();
+        List<String> order=new ArrayList<>(keys);
+        order.removeIf(id->!visible.contains(id));
+        if(order.isEmpty()){message("재생할 수 없는 동영상 "+keys.size()+"개입니다.");return;}
+        int skipped=keys.size()-order.size();
         if(skipped>0)message("사용할 수 없는 동영상 "+skipped+"개를 건너뜁니다.");
         int position=0;
-        for(String id:list.titles.keySet()) {
+        for(String id:keys) {
             if(index--<=0)break;
             if(visible.contains(id))position++;
         }

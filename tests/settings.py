@@ -48,7 +48,7 @@ with sync_playwright() as p:
 
     def settings(section):
         click("settings")
-        expect(loc("#settingsRoot .setting")).to_have_text(["일반", "목록", "재생 및 제스처"])
+        expect(loc("#settingsRoot .setting")).to_have_text(["일반", "목록", "재생 및 제스처", "개인정보 보호와 백업"])
         click(section)
 
     expect(loc(".folder")).to_have_count(1)

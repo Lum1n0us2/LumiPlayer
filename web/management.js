@@ -9,6 +9,79 @@ const speedChoices=Array.from({length:16},(_,i)=>(i+1)/4);
 const seekSteps=[5,10,15,30,60];
 const controlDefaults={tapAction:'seek',doubleAction:'toggle',holdAction:'boost',seekSeconds:10,defaultSpeed:1,autoPip:false};
 const actionLabels={seek:'좌우 이동',toggle:'재생/일시 정지',boost:'2배속',off:'끄기'};
+function refreshPrivacy() {
+  $('#devicePrivacy').hidden=!android?.privacy;
+  $('#deviceBackup').hidden=!android?.backup;
+  $('#privacyPreview').hidden=!!android;
+  $('#appLock').checked=privacySettings.appLock;
+  $('#hideRecents').checked=privacySettings.hideRecents;
+  $('#lockMinutes').disabled=!privacySettings.appLock;
+  $('#lockMinutes').value=privacySettings.lockMinutes;
+  $('#historyDays').value=privacySettings.historyDays;
+  $('#autoPip').disabled=$('#pipHelp').hidden=privacySettings.appLock;
+  $('#pipLocked').hidden=!privacySettings.appLock;
+  $('#autoPip').setAttribute('aria-describedby',privacySettings.appLock?'pipLocked':'pipHelp');
+}
+// Search is never logged. Only prune dated rows from earlier storage formats.
+function pruneSearch(expired) {
+  let rows;
+  try {rows=JSON.parse(localStorage.getItem('search-history'))}catch{return}
+  const old=row=>expired(record(row)?row.seen??row.time??row.timestamp??row.at:row);
+  if(Array.isArray(rows)) {
+    const kept=rows.filter(row=>!old(row));
+    if(kept.length!==rows.length)writeLocal('search-history',kept.length?kept:undefined);
+  } else if(record(rows)) {
+    const entries=Object.entries(rows),kept=entries.filter(([,row])=>!old(row));
+    if(kept.length!==entries.length)writeLocal('search-history',kept.length?Object.fromEntries(kept):undefined);
+  }
+}
+function privacyPrune(days,now=Date.now()) {
+  if(![7,30,90].includes(days) || !Number.isFinite(now))return;
+  const cutoff=now-days*86400000;
+  const expired=timestamp=>Number.isSafeInteger(timestamp) && timestamp>0 && timestamp<=cutoff;
+  let changed=false,dirty=false;
+  if(serviceHistory)for(const [id,row] of serviceHistory)if(expired(row.seen))serviceHistory.delete(id);
+  for(const [id,row] of Object.entries(state)) {
+    if(expired(row.seen)) {
+      delete row.seen;
+      delete row.position;
+      delete row.status;
+      dirty=true;
+    }
+    if(expired(row.bannerDismissedAt)) {
+      delete row.bannerDismissedAt;
+      dirty=true;
+    }
+    if(!Object.keys(row).length){delete state[id];dirty=true}
+  }
+  if(dirty)writeLocal('video-state',state);
+  pruneSearch(expired);
+  for(const v of videos)if(expired(v.seen)) {
+    Object.assign(v,historyEntry({}));
+    changed=true;
+  }
+  if(changed && !current) {
+    hero=0;
+    render();
+    if(!$('#shade').hidden && $('#panel .recentList'))showRecent();
+  }
+}
+function privacyChanged(settings) {
+  readPrivacy(settings);
+  refreshPrivacy();
+  if(current)syncButtons();
+  privacyPrune(privacySettings.historyDays);
+}
+for(const key of Object.keys(privacySettings)) {
+  const field=$('#'+key);
+  field.onchange=()=>{
+    const value=field.type==='checkbox'?Number(field.checked):Number(field.value);
+    // Authentication can be cancelled. Reflect only values confirmed by Android.
+    refreshPrivacy();
+    if(android)return android.privacy?.(key,value);
+    if(key==='historyDays' && writeLocal('privacy',{historyDays:value}))privacyChanged({historyDays:value});
+  };
+}
 function controlSettings() {
   const result={...controlDefaults};
   for(const key of ['tapAction','doubleAction','holdAction']) {
@@ -34,6 +107,7 @@ for(const key of Object.keys(controlDefaults)) {
   };
 }
 function refreshSettings() {
+  refreshPrivacy();
   for(const [key,value] of Object.entries(controlSettings())) {
     if(key==='autoPip')$('#autoPip').checked=value;
     else $('#'+key).value=value;
@@ -94,11 +168,12 @@ function chooseTheme() {
 function settingsSection(next) {
   const previous=section;
   section=next;
-  $('#settingsPage h2').textContent={root:'설정',general:'일반',catalog:'목록',gestures:'재생 및 제스처'}[section];
+  $('#settingsPage h2').textContent={root:'설정',general:'일반',catalog:'목록',gestures:'재생 및 제스처',privacy:'개인정보 보호와 백업'}[section];
   $('#settingsRoot').hidden=section!=='root';
   $('#settingsGeneral').hidden=section!=='general';
   $('#settingsCatalog').hidden=section!=='catalog';
   $('#settingsGestures').hidden=section!=='gestures';
+  $('#settingsPrivacy').hidden=section!=='privacy';
   refreshSettings();
   window.scrollTo(0,0);
   const focus=section==='root' && previous!=='root' ? `[data-action="${previous}"]` : '#settingsPage [data-action=back]';
@@ -124,7 +199,7 @@ function confirmSettings(option) {
   const clear=option==='clear';
   dialog(clear?'사용 기록을 삭제할까요?':'설정을 초기화할까요?',
     `<p>${clear?'재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기, 북마크는 유지됩니다.':
-    '재생 속도, 화면 비율, 자막 연결과 모양, 음성 트랙과 싱크, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록과 즐겨찾기, 북마크, 폴더 고정 및 제외는 유지됩니다.'}</p>
+    '재생 속도, 화면 비율, 자막 연결과 모양, 음성 트랙과 싱크, 테마, 재생 및 목록 설정을 초기화합니다. 개인정보 보호 설정, 사용 기록과 즐겨찾기, 북마크, 폴더 고정 및 제외는 유지됩니다.'}</p>
     <div class="confirm"><button data-action="close">취소</button>
     <button class="primary" data-action="confirm" data-option="${option}">${clear?'기록 삭제':'초기화'}</button></div>`);
 }

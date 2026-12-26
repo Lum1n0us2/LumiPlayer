@@ -511,7 +511,7 @@ final class FileBatch {
     }
 
     private void ui(Runnable task) {
-        owner.runOnUiThread(()->{if(!finished && !owner.isFinishing() && !owner.isDestroyed())task.run();});
+        owner.runOnUiThread(()->owner.whenActive(()->{if(!finished)task.run();}));
     }
 
     private void stop(String note) {

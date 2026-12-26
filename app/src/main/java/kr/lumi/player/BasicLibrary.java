@@ -146,6 +146,9 @@ final class BasicLibrary extends LinearLayout {
         search=new EditText(owner);
         search.setHint("파일명 또는 폴더명 검색");
         search.setSingleLine();
+        search.setSaveEnabled(false);
+        search.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         search.setVisibility(GONE);
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
@@ -330,6 +333,12 @@ final class BasicLibrary extends LinearLayout {
         LibrarySelection chosen=batch;
         if(chosen==null)return;
         Map<String,Runnable> actions=new LinkedHashMap<>();
+        if(chosen.folders.isEmpty() && chosen.ids.size()==1)actions.put("기록 없이 재생",()->{
+            String id=chosen.ids.iterator().next();
+            clearSelection();
+            if(search.getVisibility()==VISIBLE)toggleSearch();
+            owner.requestPrivate(id);
+        });
         actions.put("재생목록에 추가",()->{
             clearSelection();
             owner.playlists(new ArrayList<>(chosen.ids));
@@ -476,6 +485,7 @@ final class BasicLibrary extends LinearLayout {
             addSetting(PAGES[GENERAL],null,"›",()->settingsPage(GENERAL));
             addSetting(PAGES[CATALOG],null,"›",()->settingsPage(CATALOG));
             addSetting(PAGES[CONTROLS],null,"›",()->settingsPage(CONTROLS));
+            addSetting("개인정보 보호와 백업","앱 잠금과 기록 보관 기간을 관리합니다.","›",owner::basicPrivacy);
         } else if(level==GENERAL) {
             addSetting("테마",null,THEMES[options.getInt("theme",0)]+"  ›",this::chooseTheme);
             int delay=hideDelay(options);
@@ -489,7 +499,7 @@ final class BasicLibrary extends LinearLayout {
             owner.thumbnailInfo(false);
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 1.0.6 (v20)",null,null);
+            addSetting("버전 기록","LumiPlayer 1.1.0 (v21)",null,null);
         } else if(level==CONTROLS) {
             controlSettings();
         } else {

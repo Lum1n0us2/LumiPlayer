@@ -59,10 +59,19 @@
 
 /* Keep the visual icon small while giving the entire button a 48dp target. */
 #library header button,#searchBox button,#heading button,#selectionBar button,
-#settingsPage button,#settingsGestures select,#panel button,#panel input:not([type=checkbox]),
+#settingsPage button,#settingsPage select,#panel button,#panel input:not([type=checkbox]),
 #panel select,#library .empty button,#search{min-height:48px;min-width:48px}
 #search{min-width:0}
 #settingsPage .setting{min-height:56px;overflow-wrap:anywhere}
+#settingsPrivacy select{
+  flex:none;margin-left:auto;max-width:100%;padding:0 6px;border:0;background:var(--bg);
+  font:inherit;font-size:14px;color:var(--tint);text-align:right
+}
+#settingsPrivacy select:disabled{color:var(--muted)}
+#settingsPrivacy .setting:has(select){padding-block:6px;flex-wrap:wrap}
+#settingsPrivacy .setting:has(select) span{flex:1 1 150px}
+#settingsPrivacy>[id]:not([hidden])+.setting,#deviceBackup{border-top:1px solid var(--border)}
+#privacyPreview{color:var(--muted);font-size:14px;padding:8px;line-height:1.6}
 #library .tools button,#heading>button{flex-shrink:0}
 #heading h2{min-width:0}
 #heading{flex-wrap:wrap}

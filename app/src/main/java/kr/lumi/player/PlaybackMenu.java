@@ -23,6 +23,7 @@ final class PlaybackMenu extends PlayerSheet {
     private QueueDialog queueDialog;
     private final TextView queue,mode,speed,timer,range,buttonB,clear,time;
     private final String key;
+    private final boolean temporary;
     private final TreeSet<Integer> marks=new TreeSet<>();
     private final LinearLayout saved;
     private final Runnable tick=this::updateTime;
@@ -32,7 +33,8 @@ final class PlaybackMenu extends PlayerSheet {
         this.service=service;
         this.options=options;
         key="bookmarks:"+service.id();
-        for(String value:service.temporary()?service.temporaryMarks:options.getStringSet(key,Collections.emptySet())) {
+        temporary=service.temporary();
+        for(String value:temporary?service.temporaryMarks:options.getStringSet(key,Collections.emptySet())) {
             try {
                 int mark=Integer.parseInt(value);
                 if(mark>=0)marks.add(mark);
@@ -42,6 +44,10 @@ final class PlaybackMenu extends PlayerSheet {
         queue.setSingleLine();
         queue.setEllipsize(android.text.TextUtils.TruncateAt.END);
         mode=choice("재생 방식",()->choose("재생 방식",MODES,service.mode(),service::mode));
+        if(service.privatePlayback()) {
+            ((LinearLayout)queue.getParent()).setVisibility(android.view.View.GONE);
+            ((LinearLayout)mode.getParent()).setVisibility(android.view.View.GONE);
+        }
         speed=choice("재생 속도",this::chooseSpeed);
         timer=choice("취침 타이머",this::chooseTimer);
         content.addView(divider(),-1,dp(1));
@@ -64,7 +70,7 @@ final class PlaybackMenu extends PlayerSheet {
         content.addView(divider(),-1,dp(1));
 
         LinearLayout header=row();
-        fill(header,label("북마크",15,INK),52);
+        fill(header,label(temporary?"임시 북마크":"북마크",15,INK),52);
         TextView add=action("＋ 현재 위치 추가",this::addBookmark);
         add.setContentDescription("현재 위치에 북마크 추가");
         add.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
@@ -174,9 +180,10 @@ final class PlaybackMenu extends PlayerSheet {
         toast(stamp(position)+" 북마크를 추가했습니다");
     }
     private void saveBookmarks() {
+        if(!service.ready() || temporary!=service.temporary() || !key.equals("bookmarks:"+service.id()))return;
         Set<String> values=new HashSet<>();
         for(int mark:marks)values.add(Integer.toString(mark));
-        if(service.temporary()) {
+        if(temporary) {
             service.temporaryMarks.clear();
             service.temporaryMarks.addAll(values);
         } else options.edit().putStringSet(key,values).apply();

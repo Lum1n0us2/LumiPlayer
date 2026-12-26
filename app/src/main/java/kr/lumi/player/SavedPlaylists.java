@@ -14,7 +14,7 @@ import java.util.function.Predicate;
 /** Saved lists contain opaque library IDs and a label for when a file is unavailable.
  * Each read returns an independent snapshot, never the mutable playback queue. */
 final class SavedPlaylists {
-    private static final String KEY="savedPlaylists";
+    static final String KEY="savedPlaylists";
     static final class Playlist {
         final String name;
         final LinkedHashMap<String,String> titles=new LinkedHashMap<>();
@@ -46,14 +46,18 @@ final class SavedPlaylists {
         return lists;
     }
 
-    private static void write(SharedPreferences.Editor editor,List<Playlist> lists) {
+    static String encode(List<Playlist> lists) {
         JSONArray data=new JSONArray();
         for(Playlist list:lists) {
             JSONArray row=new JSONArray().put(list.name);
             list.titles.forEach((key,value)->row.put(key).put(value));
             data.put(row);
         }
-        editor.putString(KEY,data.toString());
+        return data.toString();
+    }
+
+    private static void write(SharedPreferences.Editor editor,List<Playlist> lists) {
+        editor.putString(KEY,encode(lists));
     }
 
     /** Number of duplicates skipped, or -1 if a new name collides or an old list disappeared. */

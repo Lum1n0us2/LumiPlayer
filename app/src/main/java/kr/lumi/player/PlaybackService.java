@@ -1,5 +1,6 @@
 package kr.lumi.player;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -68,6 +69,9 @@ public final class PlaybackService extends Service {
     private final AudioInterruption interruption=new AudioInterruption();
     private final PlaybackProgress progress=new PlaybackProgress();
     private final Runnable checkpoint=this::checkpoint;
+    private final Runnable lockTimer=this::scheduleLock;
+    private final AlarmManager.OnAlarmListener lockAlarm=this::scheduleLock;
+    private boolean alarmScheduled,locking;
     private final BroadcastReceiver headphones=new BroadcastReceiver() {
         @Override public void onReceive(Context context,Intent intent) {
             if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()))pause();
@@ -76,6 +80,7 @@ public final class PlaybackService extends Service {
     private ExoPlayer player;
     private CaptionRenderers renderers;
     private MediaSession session;
+    private long transportId;
     private Listener listener;
     private SharedPreferences options;
     private VideoLibrary library;
@@ -86,7 +91,8 @@ public final class PlaybackService extends Service {
     private PlayerMessage atB;
     private long sleepAt;
     private final Runnable sleep=this::checkTimer;
-    private String id,title,pendingAudio;
+    private String id,recordId,title,pendingAudio;
+    private boolean privatePlayback;
     private boolean prepared,ended,foreground,hasAudio,background,muted,focused;
     private boolean startWhenReady,skipFailures;
     private float speed=1f,appliedSpeed=1f;
@@ -103,25 +109,113 @@ public final class PlaybackService extends Service {
     }
     @Override public IBinder onBind(Intent intent) {return new LocalBinder();}
     void observe(Listener callback) {listener=callback;}
+
+    private void cancelLockTimer() {
+        main.removeCallbacks(lockTimer);
+        if(alarmScheduled) {
+            getSystemService(AlarmManager.class).cancel(lockAlarm);
+            alarmScheduled=false;
+        }
+    }
+
+    void scheduleLock() {
+        cancelLockTimer();
+        if(locking || id==null)return;
+        long delay=PrivacyGate.remaining(this);
+        if(delay<0)return;
+        if(delay==0){lockNow();return;}
+        // Handler time excludes deep sleep. A process-bound alarm also covers
+        // a paused media notification when the player's wake lock is inactive.
+        main.postDelayed(lockTimer,delay);
+        try {
+            getSystemService(AlarmManager.class).setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime()+delay,"LumiPlayer:lock",lockAlarm,main);
+            alarmScheduled=true;
+        } catch(SecurityException denied) {
+            // Don't leave title or controls accessible past the deadline.
+            lockNow();
+        }
+    }
+
+    private boolean rejectLocked() {
+        if(locking)return true;
+        if(!PrivacyGate.locked(this))return false;
+        lockNow();
+        return true;
+    }
+
+    private boolean rejectCallback(ExoPlayer source) {
+        if(source!=player || locking)return true;
+        if(!PrivacyGate.locked(this))return false;
+        // A surface callback can run inside ViewGroup visibility dispatch.
+        // Silence now, then remove views after that traversal has completed.
+        source.setVolume(0f);
+        main.postAtFrontOfQueue(lockTimer);
+        return true;
+    }
+
+    void lockNow() {
+        if(locking)return;
+        cancelLockTimer();
+        if(id==null && player==null && session==null)return;
+        locking=true;
+        try {
+            startWhenReady=false;
+            if(player!=null) {
+                player.setVolume(0f);
+                player.pause();
+            }
+            leaveForeground();
+            abandonFocus();
+            close(false);
+        } finally {
+            // Also terminate if the activity has just unbound or ignored its callback.
+            if(id!=null || player!=null)release();
+            locking=false;
+        }
+    }
+
     String id() {return id;}
     Throwable failure() {return failure;}
-    List<String> activeOrder() {return queue==null?Collections.emptyList():queue.snapshot();}
+    List<String> activeOrder() {
+        return queue!=null && queue.retainListed(this::available)?queue.snapshot():Collections.emptyList();
+    }
     int failedCount() {return queue==null?0:queue.failures();}
-    boolean available(String key) {return library!=null && library.find(key)!=null;}
-    String nextInQueue() {return queue==null?null:queue.neighbor(1);}
-    void reorder(int from,int to) {queue.reorder(from,to);changed();}
-    void enqueue(String key,boolean next) {queue.enqueue(key,next);changed();}
+    boolean available(String key) {
+        return key!=null && library!=null && (ExternalVideo.temporary(key)
+                ?key.equals(id) && library.find(key)!=null:library.listed(key));
+    }
+    private String neighbor(int direction) {
+        if(queue==null || privatePlayback)return null;
+        String key=queue.neighbor(direction);
+        if(key==null || available(key))return key;
+        return queue.retainListed(this::available)?queue.neighbor(direction):null;
+    }
+    String nextInQueue() {return neighbor(1);}
+    void reorder(int from,int to) {
+        if(queue==null || temporary() || rejectLocked())return;
+        queue.reorder(from,to);
+        changed();
+    }
+    void enqueue(String key,boolean next) {
+        if(queue==null || temporary() || !available(key) || rejectLocked())return;
+        queue.enqueue(key,next);
+        changed();
+    }
     void removeQueued(String key) {
+        if(queue==null || privatePlayback || rejectLocked())return;
         String current=queue.remove(key);
         if(current==null)close(false);
         else if(!id.equals(current)){savePosition();load(0);}
         else changed();
     }
     void selectQueued(String key) {
+        if(queue==null || temporary() || !available(key) || rejectLocked())return;
         if(queue.select(key)){savePosition();load(0);}
     }
-    boolean temporary() {return id!=null && id.startsWith("once_");}
-    int retryPosition() {return progress.started()?PlaybackHistory.position(options,id):startPosition;}
+    boolean temporary() {return recordId==null;}
+    boolean privatePlayback() {return privatePlayback;}
+    int retryPosition() {return !temporary() && progress.started()?PlaybackHistory.position(options,recordId):startPosition;}
     boolean ready() {return prepared;}
     boolean ended() {return ended;}
     boolean playing() {return prepared && !ended && player.getPlayWhenReady();}
@@ -131,26 +225,45 @@ public final class PlaybackService extends Service {
     ExoPlayer output() {return player;}
     float speed() {return speed;}
     boolean muted() {return muted;}
-    int mode() {return queue.mode();}
-    boolean canMove(int direction) {return queue.canMove(direction);}
-    void mode(int next) {queue.mode(next);changed();}
+    int mode() {return queue==null?PlaybackQueue.STOP:queue.mode();}
+    boolean canMove(int direction) {return neighbor(direction)!=null;}
+    void mode(int next) {
+        if(queue==null || privatePlayback || rejectLocked())return;
+        queue.mode(next);
+        changed();
+    }
 
     void open(VideoLibrary source,List<String> order,String key,int start) {
         open(source,order,key,start,false);
     }
 
     void open(VideoLibrary source,List<String> order,String key,int start,boolean fromSavedList) {
+        open(source,order,key,start,fromSavedList,false);
+    }
+
+    void openPrivate(VideoLibrary source,String key) {
+        open(source,Collections.singletonList(key),key,0,false,true);
+    }
+
+    private void open(VideoLibrary source,List<String> order,String key,int start,boolean fromSavedList,
+                      boolean privately) {
+        if(rejectLocked())return;
         release();
-        failure=null;
         id=key;
+        privatePlayback=privately;
         startPosition=start;
         library=source;
-        queue=new PlaybackQueue(order,key,options.getBoolean("autoNext",true));
-        background=options.getBoolean("backgroundAudio",false);
+        if(!available(key)){close(false);return;}
+        queue=new PlaybackQueue(ExternalVideo.temporary(key)?Collections.singletonList(key):order,
+                key,!privately && options.getBoolean("autoNext",true));
+        if(!queue.retainListed(this::available)){close(false);return;}
+        background=!privately && options.getBoolean("backgroundAudio",false);
         muted=false;
+        scheduleLock();
+        if(id==null)return;
         try {
             renderers=new CaptionRenderers(this);
-            ExoPlayer mp=new ExoPlayer.Builder(this,renderers).build();
+            ExoPlayer mp=new ExoPlayer.Builder(this,renderers).setUsePlatformDiagnostics(!privately).build();
             player=mp;
             // The service owns audio focus, including mute and headphone disconnects.
             mp.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
@@ -158,7 +271,7 @@ public final class PlaybackService extends Service {
             mp.addAnalyticsListener(new AnalyticsListener() {
                 @Override public void onAudioPositionAdvancing(EventTime eventTime,long playoutStartSystemTimeMs) {
                     // A background playlist can start a track with no video surface attached.
-                    if(mp!=player || !hasAudio || muted)return;
+                    if(rejectCallback(mp) || !hasAudio || muted)return;
                     if(!mp.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO)
                             || (foreground && (listener==null || !listener.screenVisible())))
                         outputStarted();
@@ -166,10 +279,10 @@ public final class PlaybackService extends Service {
             });
             mp.addListener(new Player.Listener() {
                 @Override public void onRenderedFirstFrame() {
-                    if(mp==player)outputStarted();
+                    if(!rejectCallback(mp))outputStarted();
                 }
                 @Override public void onIsPlayingChanged(boolean playing) {
-                    if(mp!=player)return;
+                    if(rejectCallback(mp))return;
                     if(playing && mp.isPlaying()) {
                         boolean first=progress.observe(true,false);
                         if(first)playbackStarted();
@@ -189,7 +302,7 @@ public final class PlaybackService extends Service {
                     });
                 }
                 @Override public void onVideoSizeChanged(VideoSize size) {
-                    if(mp==player && listener!=null)listener.changed();
+                    if(!rejectCallback(mp) && listener!=null)listener.changed();
                 }
                 @Override public void onTracksChanged(Tracks tracks) {
                     if(mp!=player)return;
@@ -202,7 +315,7 @@ public final class PlaybackService extends Service {
                     }
                 }
                 @Override public void onPlaybackStateChanged(int state) {
-                    if(mp!=player)return;
+                    if(rejectCallback(mp))return;
                     if(state==Player.STATE_READY && !prepared) {
                         prepared=true;
                         renderers.durationUs=duration()*1000L;
@@ -226,7 +339,7 @@ public final class PlaybackService extends Service {
                     // Surface teardown can report errors during ViewGroup visibility dispatch.
                     // Never remove the player views from inside that traversal.
                     main.post(()->{
-                        if(mp!=player || mp.getPlayerError()!=error)return;
+                        if(mp!=player || mp.getPlayerError()!=error || rejectLocked())return;
                         if(!recoveredDetach && error.getCause() instanceof ExoTimeoutException timeout
                                 && timeout.timeoutOperation==ExoTimeoutException.TIMEOUT_OPERATION_DETACH_SURFACE) {
                             // A slow decoder detached while the file picker was opening.
@@ -256,6 +369,7 @@ public final class PlaybackService extends Service {
     private void load(int start) {load(start,true,true);}
 
     private void load(int start,boolean skip,boolean playWhenReady) {
+        if(rejectLocked() || queue==null)return;
         skipFailures=skip;
         startWhenReady=playWhenReady;
         main.removeCallbacks(checkpoint);
@@ -266,7 +380,9 @@ public final class PlaybackService extends Service {
         speedChangeAt=0;
         player.pause();
         id=queue.current();
+        recordId=PlaybackHistory.recordId(id,privatePlayback);
         startPosition=start;
+        if(!available(id)){fail(new FileNotFoundException());return;}
         VideoLibrary.Target item=library.target(id);
         if(item==null || item.playbackUri==null) {fail(new FileNotFoundException());return;}
         try {prepare(item,start);}
@@ -275,7 +391,7 @@ public final class PlaybackService extends Service {
 
     private void prepare(VideoLibrary.Target item,int start) {
         clearLoop();
-        title=item.name;
+        title=privatePlayback?null:item.name;
         float fallback=Controls.defaultSpeed(options);
         speed=temporary()?fallback:options.getFloat("speed:"+id,fallback);
         if(!PlaybackSpeed.valid(speed))speed=fallback;
@@ -299,7 +415,7 @@ public final class PlaybackService extends Service {
         main.removeCallbacks(checkpoint);
         prepared=false;
         PlaybackQueue failedQueue=queue;
-        boolean canSkip=player!=null && skipFailures && (!progress.started() || mode()!=PlaybackQueue.STOP);
+        boolean canSkip=player!=null && !privatePlayback && skipFailures && (!progress.started() || mode()!=PlaybackQueue.STOP);
         String next=canSkip?queue.afterFailure():null;
         if(next!=null) {
             // Missing documents can fail synchronously. Yield between attempts so a
@@ -334,7 +450,7 @@ public final class PlaybackService extends Service {
     private void checkpoint() {checkpoint(false);}
     private void checkpoint(boolean firstOutput) {
         main.removeCallbacks(checkpoint);
-        if(!prepared || !progress.started() || !player.isPlaying())return;
+        if(!prepared || !progress.started() || !player.isPlaying() || rejectLocked() || temporary())return;
         long deadline=SystemClock.uptimeMillis()+PlaybackProgress.interval(appliedSpeed);
         savePosition(firstOutput);
         main.postAtTime(checkpoint,deadline);
@@ -344,24 +460,25 @@ public final class PlaybackService extends Service {
     private void savePosition(boolean firstOutput) {
         if(!prepared || temporary())return;
         int saved=progress.checkpoint(position(),ended);
-        if(saved>=0 && PlaybackHistory.save(options,id,saved,ended,firstOutput) && listener!=null)
-            listener.historyChanged(id);
+        if(saved>=0 && PlaybackHistory.save(options,recordId,saved,ended,firstOutput) && listener!=null)
+            listener.historyChanged(recordId);
     }
 
     void move(int direction) {
-        if(queue==null || queue.move(direction)==null)return;
+        if(rejectLocked() || !canMove(direction) || queue.move(direction)==null)return;
         savePosition();
         load(0);
     }
 
     private void finishTrack() {
+        if(rejectLocked())return;
         // Empty streams can end without a decoder error. Never complete or advance them.
         if(!progress.started()) {
             fail(new PlaybackException("No playback output",null,PlaybackException.ERROR_CODE_UNSPECIFIED));
             return;
         }
         boolean advance=player.getPlayWhenReady() && !checkTimer();
-        String next=advance && pointB<0?queue.afterEnd():null;
+        String next=advance && !privatePlayback && pointB<0?queue.afterEnd():null;
         if(advance && (pointB>=0 || id.equals(next))) {
             seek(pointB>=0?pointA:0);
             return;
@@ -462,7 +579,8 @@ public final class PlaybackService extends Service {
     }
 
     void play() {
-        if(!prepared || checkTimer())return;
+        if(!prepared || rejectLocked() || checkTimer())return;
+        if(privatePlayback && (listener==null || !listener.screenVisible()))return;
         if(interrupted()) {
             // A second press while paused for a call cancels the pending restart.
             pause();
@@ -487,6 +605,7 @@ public final class PlaybackService extends Service {
     void pause() {pause(false);}
 
     private void pause(boolean waitingForFocus) {
+        if(rejectLocked())return;
         startWhenReady=false;
         boosting=false;
         if(playing())player.pause();
@@ -495,7 +614,7 @@ public final class PlaybackService extends Service {
         changed();
     }
     void seek(int value) {
-        if(!prepared)return;
+        if(!prepared || rejectLocked())return;
         int target=Math.max(0,Math.min(value,duration()));
         if(pointB>=0 && (target<pointA || target>=pointB))clearLoop();
         if(!progress.started())startPosition=target;
@@ -505,7 +624,7 @@ public final class PlaybackService extends Service {
         changed();
     }
     void mute(boolean silent) {
-        if(player==null)return;
+        if(player==null || rejectLocked())return;
         muted=silent;
         if(muted) {
             abandonFocus();
@@ -519,13 +638,14 @@ public final class PlaybackService extends Service {
         changed();
     }
     void setSpeed(float value) {
-        if(!prepared || !PlaybackSpeed.valid(value) || !applySpeed(value))return;
+        if(!prepared || rejectLocked() || !PlaybackSpeed.valid(value) || !applySpeed(value))return;
         boosting=false;
         speed=value;
         if(!temporary())options.edit().putFloat("speed:"+id,speed).apply();
         changed();
     }
     boolean boost(boolean enable) {
+        if(rejectLocked())return false;
         if(enable==boosting)return true;
         if(enable && !playing())return false;
         if(playing() && !applySpeed(enable?2f:speed)) {
@@ -573,7 +693,7 @@ public final class PlaybackService extends Service {
     boolean interrupted() {return interruption.pending();}
 
     private void focusChanged(int change) {
-        if(!focused)return;
+        if(!focused || rejectLocked())return;
         if(change<0) {
             boolean temporary=change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                     || change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
@@ -586,7 +706,7 @@ public final class PlaybackService extends Service {
     }
 
     void resumeIfFocused() {
-        if(!interrupted())return;
+        if(!interrupted() || rejectLocked())return;
         if(!options.getBoolean("resumeAfterInterruption",false)) {pause();return;}
         if(interruption.resume(prepared && !ended && (foreground || (listener!=null && listener.screenVisible()))))
             play();
@@ -613,6 +733,7 @@ public final class PlaybackService extends Service {
     // from POST_NOTIFICATIONS. No general notifications are sent by this app.
     @android.annotation.SuppressLint("NotificationPermission")
     private void changed() {
+        if(locking || PrivacyGate.locked(this))return;
         if(listener!=null)listener.changed();
         if(session==null)return;
         boolean running=playing();
@@ -632,12 +753,12 @@ public final class PlaybackService extends Service {
     }
     private void skip(int direction) {
         // A previously issued PendingIntent can outlive the last queue edit.
-        if(canSkip(direction) && (foreground || (listener!=null && listener.screenVisible())))move(direction);
+        if(!rejectLocked() && canSkip(direction) && (foreground || (listener!=null && listener.screenVisible())))move(direction);
     }
 
     private PendingIntent transport(String action) {
-        Intent i=new Intent(this,PlaybackService.class).setAction(action);
-        return PendingIntent.getService(this,0,i,PendingIntent.FLAG_IMMUTABLE);
+        Intent i=new Intent(this,PlaybackService.class).setAction(action).putExtra("transport",transportId);
+        return PendingIntent.getService(this,Long.hashCode(transportId),i,PendingIntent.FLAG_IMMUTABLE);
     }
     private Notification.Action transportButton(int icon,String label,String action) {
         return new Notification.Action.Builder(icon,label,transport(action)).build();
@@ -647,7 +768,7 @@ public final class PlaybackService extends Service {
         boolean running=playing(),previous=canSkip(-1),next=canSkip(1);
         Notification.Builder card=new Notification.Builder(this,CHANNEL)
                 .setSmallIcon(R.drawable.playback)
-                .setContentTitle(title).setContentText(running?"재생 중":"일시 정지")
+                .setContentTitle(mediaTitle()).setContentText(running?"재생 중":"일시 정지")
                 .setContentIntent(session.getController().getSessionActivity())
                 .setCategory(Notification.CATEGORY_TRANSPORT).setOnlyAlertOnce(true)
                 .setShowWhen(false).setOngoing(running).setDeleteIntent(transport(STOP));
@@ -662,36 +783,43 @@ public final class PlaybackService extends Service {
         return card.setStyle(style).build();
     }
 
+    private String mediaTitle() {
+        // Android may retain the last MediaSession title after the notification goes away.
+        return PrivacyGate.enabled(this) || privatePlayback || !available(id)?"LumiPlayer":title;
+    }
     private void updateMetadata() {
-        session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
+        session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,mediaTitle())
                 .putLong(MediaMetadata.METADATA_KEY_DURATION,duration()).build());
     }
     // Headset transport works while the player is visible even when background
     // audio is disabled. Only an opted-in foreground service survives screen-off.
     private void ensureSession() {
-        if(session!=null)return;
+        if(session!=null || privatePlayback)return;
         session=new MediaSession(this,"LumiPlayer");
+        transportId=SystemClock.elapsedRealtimeNanos();
+        MediaSession current=session;
         session.setSessionActivity(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE));
         updateMetadata();
         session.setCallback(new MediaSession.Callback() {
+            private boolean valid() {return current==session && !rejectLocked();}
             @Override public void onPlay() {
-                if(foreground || (listener!=null && listener.screenVisible()))play();
+                if(valid() && (foreground || (listener!=null && listener.screenVisible())))play();
             }
-            @Override public void onPause() {pause();}
-            @Override public void onStop() {close(false);}
-            @Override public void onSkipToPrevious() {skip(-1);}
-            @Override public void onSkipToNext() {skip(1);}
-            @Override public void onSeekTo(long pos) {seek((int)Math.max(0,Math.min(duration(),pos)));}
+            @Override public void onPause() {if(valid())pause();}
+            @Override public void onStop() {if(valid())close(false);}
+            @Override public void onSkipToPrevious() {if(valid())skip(-1);}
+            @Override public void onSkipToNext() {if(valid())skip(1);}
+            @Override public void onSeekTo(long pos) {if(valid())seek((int)Math.max(0,Math.min(duration(),pos)));}
             @Override public void onCustomAction(String action,android.os.Bundle extras) {
-                if(STOP.equals(action))close(false);
+                if(valid() && STOP.equals(action))close(false);
             }
         });
         session.setActive(true);
     }
 
     private void enterForeground() {
-        if(foreground)return;
+        if(foreground || privatePlayback)return;
         NotificationChannel channel=new NotificationChannel(CHANNEL,"미디어 재생",NotificationManager.IMPORTANCE_LOW);
         channel.setSound(null,null);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
@@ -710,8 +838,13 @@ public final class PlaybackService extends Service {
     }
     private void leaveForeground() {
         if(session==null)return;
+        session.setCallback(null);
+        session.setMetadata(null);
+        session.setPlaybackState(null);
+        session.setActive(false);
         session.release();
         session=null;
+        transportId=0;
         if(!foreground)return;
         if(player!=null)player.setWakeMode(C.WAKE_MODE_NONE);
         foreground=false;
@@ -720,7 +853,8 @@ public final class PlaybackService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         String action=intent==null?null:intent.getAction();
-        if(!foreground)stopSelf(startId);
+        if(rejectLocked() || !foreground)stopSelf(startId);
+        else if(intent==null || intent.getLongExtra("transport",0)!=transportId)return START_NOT_STICKY;
         else if(PLAY.equals(action))play();
         else if(PAUSE.equals(action))pause();
         else if(STOP.equals(action))close(false);
@@ -734,6 +868,7 @@ public final class PlaybackService extends Service {
         else release();
     }
     void release() {
+        cancelLockTimer();
         savePosition();
         main.removeCallbacks(checkpoint);
         progress.reset();
@@ -747,7 +882,9 @@ public final class PlaybackService extends Service {
         leaveForeground();
         ExoPlayer old=player;
         player=null;
-        id=null;
+        id=recordId=title=pendingAudio=null;
+        failure=null;
+        privatePlayback=startWhenReady=background=muted=false;
         renderers=null;
         prepared=ended=hasAudio=false;
         boosting=skipFailures=false;

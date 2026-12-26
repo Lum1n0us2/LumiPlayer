@@ -73,6 +73,42 @@ final class HistoryChecks {
         System.out.println("Rename, verified move, provider indexing and pending WebView state changes passed.");
     }
 
+    private void privacy() {
+        SharedPreferences prefs=preferences();
+        assert PlaybackHistory.save(prefs,PlaybackHistory.recordId("A",false),180_000,false);
+        Map<String,Object> recorded=new HashMap<>(disk);
+        String privateKey=PlaybackHistory.recordId("A",true);
+        assert privateKey==null && PlaybackHistory.recordId("once_B",false)==null;
+        assert !PlaybackHistory.save(prefs,privateKey,0,false,true);
+        assert !PlaybackHistory.save(prefs,privateKey,480_000,false);
+        assert !PlaybackHistory.save(prefs,privateKey,0,true);
+        assert recorded.equals(disk) && PlaybackHistory.position(preferences(),"A")==180_000;
+
+        long day=86_400_000L,now=1_800_000_000_000L;
+        disk.put("seen:A",now-29*day);
+        disk.put("position:B",480_000);
+        disk.put("seen:B",now-31*day);
+        disk.put("status:B",PlaybackHistory.IN_PROGRESS);
+        disk.put("seen:C",now-30*day);
+        disk.put("status:C",PlaybackHistory.COMPLETE);
+        disk.put("position:legacy",5_000);
+        disk.put("seen:legacy",0L);
+        disk.put("seen:future",now+day);
+        disk.put("bookmarks:B",Set.of("1400"));
+        disk.put("favorite:B",true);
+        disk.put("speed:B",1.25f);
+        disk.put("savedPlaylists","keep");
+        Map<String,Object> retained=new HashMap<>(disk);
+        int before=writes;
+        assert PlaybackHistory.prune(prefs,0,now)==0 && PlaybackHistory.prune(prefs,1,now)==0;
+        assert PlaybackHistory.prune(prefs,90,now)==0 && retained.equals(disk) && writes==before;
+        for(String key:new String[]{"position:B","seen:B","status:B","seen:C","status:C"})retained.remove(key);
+        assert PlaybackHistory.prune(prefs,30,now)==2 && writes==before+1 && retained.equals(disk);
+        assert PlaybackHistory.prune(prefs,30,now)==0 && writes==before+1;
+        assert PlaybackHistory.prune(prefs,7,now)==1 && PlaybackHistory.position(prefs,"A")==0;
+        System.out.println("Private playback isolation and date-based retention passed.");
+    }
+
     private void check(boolean json) throws Exception {
         disk.put("bookmarks:A",Set.of("12345","67890"));
         disk.put("position:A",600_125);
@@ -158,6 +194,7 @@ final class HistoryChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        new HistoryChecks().privacy();
         new HistoryChecks().check(args.length>0 && args[0].equals("--json"));
     }
 }

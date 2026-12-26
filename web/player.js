@@ -6,6 +6,7 @@ let probeFrame,frameTimer,minuteTimer,browserBattery;
 const meter=$('#levelMeter'),fast=$('#fast'),unlock=$('#unlock');
 let touchLocked=false,unlockTimer,meterTimer,holdTimer,boosting=false,brightness=1;
 let current=null, paused=true, muted=false, speed=1, timer, dragging=false, full=false;
+let privateMode=false;
 let playhead=0, requestedPosition=0, started=false, completed=false, checkpointTimer, trackSerial=0;
 let playlist=[], index=-1, gesture=null, pendingTap=null, feedbackTimer;
 const pointers=new Map();
@@ -292,7 +293,9 @@ function syncButtons() {
   $('#expand').setAttribute('aria-pressed',String(full));
   $('.top [data-action=exit]').ariaLabel=full?'전체 화면 종료':'목록으로 돌아가기';
   const heart=shortcuts.get('heart').control;
-  heart.hidden=temporary(current.id);
+  $('#pip').hidden=privateMode || privacySettings.appLock;
+  $('#playOptions').hidden=privateMode && !android;
+  heart.hidden=privateMode || temporary(current.id);
   heart.innerHTML=icon('Heart',22,current.favorite);
   heart.setAttribute('aria-pressed',String(!!current.favorite));
   layoutPlayer();
@@ -307,7 +310,7 @@ function updateClock(seconds) {
 // A requested start, a metadata event and a scrub preview are not proof of playback.
 // Use a separate playhead until the browser starts or the service reports history.
 function checkpoint(newStart=false) {
-  if(serviceHistory || !current || temporary(current.id) || !started)return;
+  if(privateMode || serviceHistory || !current || temporary(current.id) || !started)return;
   const position=completed?0:android || video.error?playhead:video.currentTime;
   const status=completed?COMPLETED:WATCHING;
   if(!Number.isFinite(position) || (!newStart && current.position===position && current.status===status))return;
@@ -332,10 +335,10 @@ function tick(position,duration,stopped,ended=false,id) {
   if(paused!==stopped){paused=stopped;syncButtons();reveal()}
 }
 function playVideo(v,resume=false,position=resumePosition(v)) {
-  if(!v)return;
+  if(!v || !listed(v))return;
   if(v.status===COMPLETED || (v.duration && position>=v.duration))position=0;
   // Freeze the order before play date, progress or favorites can change it.
-  const files=visibleFiles.includes(v)?visibleFiles:videos.filter(listed).sort(compare);
+  const files=visibleFiles.includes(v)?visibleFiles.filter(listed):videos.filter(listed).sort(compare);
   playlist=files.map(item=>item.id);
   if(!playlist.includes(v.id))playlist=[v.id];
   if(android)return android.play(v.id,Math.round(position*1000),JSON.stringify(playlist),resume);
@@ -346,28 +349,57 @@ function playVideo(v,resume=false,position=resumePosition(v)) {
   }
   startQueue(playlist,playlist.indexOf(v.id),position);
 }
+function playPrivate(v) {
+  if(!v || !listed(v) || temporary(v.id))return;
+  menuVideo=null;
+  if(android)return android.playPrivate(v.id);
+  resetQueue();
+  playlist=[v.id];
+  muted=false;
+  openTrack(0,0,true);
+}
+function clearPrivateSession() {
+  clearTimeout(searchTimer);
+  $('#search').value=previousQuery='';
+  $('#searchBox').hidden=true;
+  if($('#shade').hidden) {
+    $('#panel').removeAttribute('aria-label');
+    $('#panel').replaceChildren();
+    lastFocus=null;
+  }
+  $('.top b').textContent=$('#clock').textContent=scrubTime.querySelector('span').textContent='';
+  seek.value=0;
+  seek.max=1;
+  seek.removeAttribute('aria-valuetext');
+  seek.style.removeProperty('--played');
+  sceneCanvas.width=0;
+  started=completed=false;
+  playhead=requestedPosition=0;
+  privateMode=false;
+}
 // Android owns the playlist so advancing also works while WebView is hidden.
 let externalVideo;
 function nativeExternal(row) {
   if(android && temporary(row?.id))externalVideo={...row,status:UNPLAYED,favorite:false,position:0,seen:0};
 }
-function nativeTrack(id,ms,silent) {
+function nativeTrack(id,ms,silent,isPrivate=false) {
   const v=temporary(id)?(externalVideo?.id===id?externalVideo:null):byId(id);
   if(!android || !v)return;
+  if(!temporary(id) && !listed(v))return android.control('stop',0);
   if(!$('#shade').hidden)hidePanel();
   if(!temporary(id))externalVideo=null;
   muted=silent;
-  displayTrack(v,ms/1000);
+  displayTrack(v,ms/1000,isPrivate);
 }
 function nativeOptions(id,prev,next,rate,active) {
   if(!android || current?.id!==id)return;
-  $('[data-action=previous-video]').disabled=!prev;
-  $('[data-action=next-video]').disabled=!next;
+  $('[data-action=previous-video]').disabled=privateMode || !prev;
+  $('[data-action=next-video]').disabled=privateMode || !next;
   $('#playOptions').classList.toggle('active',active);
   speed=rate;
   syncButtons();
 }
-function displayTrack(v,position) {
+function displayTrack(v,position,isPrivate=false) {
   cancelGesture();
   $('#toast').hidden=true;
   if(current)checkpoint();
@@ -378,6 +410,14 @@ function displayTrack(v,position) {
   clearInterval(checkpointTimer);
   trackSerial++;
   started=completed=false;
+  if(privateMode)clearPrivateSession();
+  privateMode=isPrivate;
+  if(privateMode) {
+    // Keep player events and library re-indexing independent of the saved row.
+    v={...v,...historyEntry({})};
+    playlist=[v.id];
+    $('[data-action=previous-video]').disabled=$('[data-action=next-video]').disabled=true;
+  }
   current=v;
   requestedPosition=playhead=position;
   paused=true;
@@ -392,7 +432,7 @@ function displayTrack(v,position) {
     b.onlevelchange=()=>batteryChanged(v.id,Math.round(b.level*100));
   }).catch(()=>{});
   openDisplay(v.id);
-  $('.top b').textContent=v.name;
+  $('.top b').textContent=(privateMode?'기록 없이 재생 · ':'')+v.name;
   updateClock(playhead);syncButtons();reveal();
   if(exploring() && !touchLocked)$('#toggle').focus({preventScroll:true});
 }
@@ -406,11 +446,11 @@ function setBrowserRate(rate) {
   displayFeedback('지원하지 않는 재생 속도입니다');
   return false;
 }
-function openTrack(next,position=0) {
+function openTrack(next,position=0,isPrivate=false) {
   const v=byId(playlist[next]);
-  if(!v)return;
+  if(!v || !listed(v))return;
   index=next;
-  displayTrack(v,position);
+  displayTrack(v,position,isPrivate);
   const requested=prefs.speeds?.[v.id]||controlSettings().defaultSpeed;
   video.src=v.src;
   video.muted=muted;
@@ -429,10 +469,10 @@ function playBrowser() {
 function playbackError(error) {
   if(!current || android)return;
   if(skipFailedTrack())return;
-  const item=current;
+  const item=current,wasPrivate=privateMode;
   exitPlayer();
   const position=started?item.position:requestedPosition;
-  showMediaError(error,item,()=>playVideo(item,true,position));
+  showMediaError(error,item,()=>wasPrivate?playPrivate(item):playVideo(item,true,position));
 }
 function showMediaError(error,file,retry) {
   let text='동영상을 재생할 수 없습니다.',label='다시 시도',action=retry;
@@ -469,6 +509,7 @@ function exitPlayer(stoppedByAndroid=false) {
     video.pause();video.removeAttribute('src');video.load();
   }
   externalVideo=null;
+  if(privateMode)clearPrivateSession();
   current=null;playlist=[];index=-1;
   if(!android)resetQueue();
   clearTimeout(timer);clearTimeout(minuteTimer);hero=0;
@@ -476,6 +517,7 @@ function exitPlayer(stoppedByAndroid=false) {
   document.body.classList.remove('playing');player.hidden=true; render();
 }
 async function pictureInPicture() {
+  if(privateMode || privacySettings.appLock)return;
   if(android)return android.control('pip',0);
   try {
     if(document.pictureInPictureElement===video)await document.exitPictureInPicture();
@@ -492,6 +534,7 @@ function playerAction(action) {
   if(action==='lock')return setTouchLock(true);
   if(action==='exit')return back();
   if(action==='previous-video' || action==='next-video') {
+    if(privateMode)return;
     const direction=action==='previous-video'?-1:1;
     return android?android.control('move',direction):advanceQueue(direction);
   }
@@ -505,7 +548,7 @@ function playerAction(action) {
     if(android) android.control(paused?'resume':'pause',0);
     else if(paused) playBrowser(); else video.pause();
   }
-  if(action==='heart') toggleFavorite(current);
+  if(action==='heart' && !privateMode) toggleFavorite(current);
   if(action==='mute'){
     muted=!muted;
     if(android)android.control('mute',Number(muted));else video.muted=muted;
@@ -524,9 +567,11 @@ function playerAction(action) {
     if(android)android.control('speed',next);
     else if(setBrowserRate(next)) {
       speed=next;
-      prefs.speeds??={};
-      prefs.speeds[current.id]=speed;
-      writeLocal('preferences',prefs);
+      if(!privateMode) {
+        prefs.speeds??={};
+        prefs.speeds[current.id]=speed;
+        writeLocal('preferences',prefs);
+      }
     }
   }
   syncButtons();reveal();
@@ -549,7 +594,7 @@ function clearScene() {
   clearTimeout(feedbackTimer);
   clearTimeout(frameTimer);
   frameTimer=null;
-  if(android?.preview && current)android.preview(current.id,-1,0,false);
+  if(android?.preview && current && !privateMode)android.preview(current.id,-1,0,false);
   if(probeFrame) {
     probeFrame.onseeked=null;
     probeFrame.removeAttribute('src');
@@ -583,11 +628,11 @@ function browserScene(target) {
 function feedback(target,origin,hold=false) {
   clearTimeout(feedbackTimer);
   meter.hidden=true;
-  if(android?.preview) {
+  if(android?.preview && !privateMode) {
     scrubTime.hidden=true;
     return android.preview(current.id,Math.round(target*1000),Math.round(origin*1000),hold);
   }
-  if(!android)browserScene(target);
+  if(!android && !privateMode)browserScene(target);
   const diff=Math.round(target-origin);
   scrubTime.querySelector('span').textContent=time(target)+(diff?'  ('+(diff>0?'+':'−')+time(Math.abs(diff))+')':'');
   scrubTime.hidden=false;
@@ -780,7 +825,7 @@ document.addEventListener('visibilitychange',async()=>{
   cancelGesture();
   if(android || !current || document.pictureInPictureElement===video)return;
   const session=trackSerial;
-  if(controlSettings().autoPip && !video.paused && document.pictureInPictureEnabled && video.requestPictureInPicture) {
+  if(!privateMode && controlSettings().autoPip && !video.paused && document.pictureInPictureEnabled && video.requestPictureInPicture) {
     try {await video.requestPictureInPicture();return} catch {}
   }
   if(session===trackSerial && document.hidden && !prefs.backgroundAudio && document.pictureInPictureElement!==video)video.pause();
@@ -797,7 +842,7 @@ if(!android) {
     completed=false;
     if(first)checkpoint(true);
     clearInterval(checkpointTimer);
-    checkpointTimer=setInterval(()=>checkpoint(),5000);
+    if(!privateMode)checkpointTimer=setInterval(()=>checkpoint(),5000);
   });
   video.addEventListener('pause',()=>{
     if(!video.paused)return;
@@ -870,10 +915,13 @@ $('#file').onchange=e=>{
   const files=[...e.target.files];e.target.value='';
   importFiles(files);
 };
+// Expired legacy entries must not be re-imported into Android's service.
+privacyPrune(privacySettings.historyDays);
 render();
 if(android){
   applyFileChanges();
   loadHistory();
+  privacyPrune(privacySettings.historyDays);
   document.body.classList.add('native');video.hidden=true;
   const refresh=$('.actions [data-action=open]');
   refresh.dataset.action='refresh';
@@ -881,5 +929,6 @@ if(android){
   refresh.innerHTML=icon('RefreshCw',19)+'<span>새로고침</span>';
   android.initialize(needsRates());
 } else {
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)privacyPrune(privacySettings.historyDays)});
   fetch('demo/library.json').then(r=>r.ok?r.json():[]).catch(()=>[]).then(data=>libraryLoaded([...videos,...data],'browser'));
 }

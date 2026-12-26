@@ -45,10 +45,12 @@ function changeAspect() {
   if(android)android.control('aspect',mode);
   else {
     displayMode=mode;
-    prefs.videoModes??={};
-    if(mode)prefs.videoModes[current.id]=mode;
-    else delete prefs.videoModes[current.id];
-    writeLocal('preferences',prefs);
+    if(!privateMode) {
+      prefs.videoModes??={};
+      if(mode)prefs.videoModes[current.id]=mode;
+      else delete prefs.videoModes[current.id];
+      writeLocal('preferences',prefs);
+    }
     browserFrame.reset();
     browserFrame.render();
   }
