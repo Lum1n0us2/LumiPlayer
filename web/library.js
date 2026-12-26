@@ -22,7 +22,8 @@ function size(bytes) {
 }
 const title = v => escapeHtml(v.name.replace(/\.[^.]+$/,'') || v.name);
 const ratio = v => Math.min(100,(v.position || 0) * 100/(v.duration||1));
-const byId = id => videos.find(v=>v.id===id);
+const videoIndex=new Map();
+const byId = id => videoIndex.get(id);
 const prefs = JSON.parse(localStorage.getItem('preferences')||'{}');
 if(android?.readSettings)Object.assign(prefs,JSON.parse(android.readSettings()));
 const state = JSON.parse(localStorage.getItem('video-state')||'{}');
@@ -55,12 +56,19 @@ function listed(v) {
   return !!prefs.showHidden || (!v.name.startsWith('.') && !/(^|\/)\./.test(v.path));
 }
 function checkFolder() {
-  if(folder&&!videos.some(v=>listed(v) && (prefs.flat?v.path===folder:v.path.startsWith(folder))))folder=null;
+  if(folder&&!videos.some(v=>listed(v) && (prefs.flat?v.path===folder:v.path.startsWith(folder))))setFolder(null);
 }
 function renderHero() {
-  const recent=videos.filter(v=>listed(v) && v.position>0 && ratio(v)<99).sort((a,b)=>b.seen-a.seen).slice(0,5);
   const el=$('#banner');
-  if(tab===2 || folder || !$('#searchBox').hidden || !recent.length){el.innerHTML='';return}
+  if(tab===2 || folder || !$('#searchBox').hidden){el.innerHTML='';return}
+  const recent=[];
+  for(const v of videos)if(v.position>0 && ratio(v)<99 && listed(v)) {
+    if(recent.length===5 && v.seen<=recent[4].seen)continue;
+    recent.push(v);
+    recent.sort((a,b)=>b.seen-a.seen);
+    if(recent.length>5)recent.pop();
+  }
+  if(!recent.length){el.innerHTML='';return}
   hero=(hero+recent.length)%recent.length;
   const v=recent[hero];
   el.innerHTML=`<article id="hero">
@@ -92,14 +100,85 @@ function card(v) {
 function empty(symbol,message,action='',label='') {
   return `<div class="empty">${icon(symbol,46)}<h3>${message}</h3>${action?`<button class="primary" data-action="${action}">${label}</button>`:''}</div>`;
 }
-function render() {
+const pageSize=72;
+let displayedGroups=[],drawn=0,viewKey='',searchTimer;
+const moreItems=$('#moreItems');
+const moreObserver=new IntersectionObserver(entries=>{
+  if(entries.some(entry=>entry.isIntersecting) && !moreItems.hidden && !current)loadMore();
+},{rootMargin:'480px'});
+function cardAt(i) {
+  return i<displayedGroups.length?folderCard(displayedGroups[i]):card(visibleFiles[i-displayedGroups.length]);
+}
+function updateMore() {
+  moreObserver.disconnect();
+  moreItems.hidden=drawn>=displayedGroups.length+visibleFiles.length;
+  if(!moreItems.hidden)moreObserver.observe(moreItems);
+}
+function loadMore() {
+  const end=Math.min(drawn+pageSize,displayedGroups.length+visibleFiles.length);
+  const fragment=document.createDocumentFragment();
+  while(drawn<end)fragment.append(makeCard(cardAt(drawn++)));
+  $('#items').append(fragment);
+  updateMore();
+}
+function makeCard(html) {
+  const template=document.createElement('template');
+  template.innerHTML=html;
+  const node=template.content.firstElementChild;
+  node.sourceHTML=html;
+  return node;
+}
+// Retain unchanged cards, including their decoded images and focus, across incremental updates.
+function renderPage(box,groups,files,query) {
+  const key=JSON.stringify([tab,folder,query,sort,ascending,prefs.flat,list,display]);
+  const count=Math.min(key===viewKey?Math.max(drawn,pageSize):pageSize,groups.length+files.length);
+  displayedGroups=groups;
+  visibleFiles=files;
+  const previous=new Map();
+  for(const el of box.children) {
+    const id=el.dataset.folder||el.dataset.id;
+    if(id && key===viewKey)previous.set(id,el);
+  }
+  if(!previous.size)box.replaceChildren();
+  else box.querySelector('.accessNote')?.remove();
+  let cursor=box.firstElementChild;
+  for(let i=0;i<count;i++) {
+    const group=groups[i], file=files[i-groups.length];
+    const id=group?group.path:file.id;
+    let node=previous.get(id);
+    const html=cardAt(i);
+    if(!node || node.sourceHTML!==html)node=makeCard(html);
+    if(node!==cursor)box.insertBefore(node,cursor);
+    cursor=node.nextElementSibling;
+  }
+  while(cursor) {
+    const next=cursor.nextElementSibling;
+    cursor.remove();
+    cursor=next;
+  }
+  drawn=count;
+  viewKey=key;
+  updateMore();
+}
+const normalized=name=>name.normalize('NFC').toLowerCase();
+const searchNames=new WeakMap();
+function matchName(v,query) {
+  if(!searchNames.has(v))searchNames.set(v,normalized(v.name));
+  return searchNames.get(v).includes(query);
+}
+let previousQuery='';
+function render(refine=false) {
+  clearTimeout(searchTimer);
   $('nav').innerHTML=tabs.map(([name,symbol],i)=>`<button data-action="tab" data-i="${i}" aria-pressed="${tab===i}">${icon(symbol,20)}${name}</button>`).join('');
   renderHero();
-  const query=$('#search').value.toLocaleLowerCase().trim();
-  const items=videos.filter(v=>listed(v) && (!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
-    && (tab!==2 || v.favorite) && v.name.toLocaleLowerCase().includes(query)).sort(compare);
+  const query=normalized($('#search').value.trim());
+  const narrow=refine && previousQuery && query.startsWith(previousQuery);
+  const items=narrow?visibleFiles.filter(v=>matchName(v,query)):
+    videos.filter(v=>listed(v) && (!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
+      && (tab!==2 || v.favorite) && (!query || matchName(v,query)));
+  previousQuery=query;
   const {groups,files}=browse(items);
-  visibleFiles=files;
+  if(!narrow)files.sort(compare);
   const label=query?'검색 결과':folder?escapeHtml(pathName(folder)):['폴더','모든 동영상','즐겨찾기'][tab];
   $('#heading').innerHTML=`${folder?button('back','폴더 목록','ArrowLeft'):''}<h2>${label}</h2>
   <b>${groups.length+files.length}</b>
@@ -111,28 +190,51 @@ function render() {
   </div>`;
   const box=$('#items');
   box.className=(list?'list':'grid')+(display.thumb?'':' compact');
-  if(items.length) {
-    box.innerHTML=groups.map(folderCard).join('')+files.map(card).join('');
-  } else if(permission==='loading') box.innerHTML='<div class="loading"></div>'.repeat(4);
-  else if(query) box.innerHTML=empty('Search','검색 결과가 없습니다','close-search','검색 닫기');
-  else if(tab===2) box.innerHTML=empty('Heart','즐겨찾는 동영상이 없습니다');
-  else if(permission==='denied') box.innerHTML=empty('FileVideo','동영상을 보려면 접근을 허용해 주세요','grant','동영상 접근 허용');
-  else if(permission==='error') box.innerHTML=empty('RefreshCw','동영상을 불러올 수 없습니다','refresh','다시 시도');
-  else box.innerHTML=android?empty('FolderOpen','동영상이 없습니다','refresh','새로고침'):empty('FolderOpen','동영상이 없습니다','open','파일 열기');
+  renderPage(box,groups,files,query);
+  if(!items.length) {
+    if(permission==='loading') box.innerHTML='<div class="loading"></div>'.repeat(4);
+    else if(query) box.innerHTML=empty('Search','검색 결과가 없습니다','close-search','검색 닫기');
+    else if(tab===2) box.innerHTML=empty('Heart','즐겨찾는 동영상이 없습니다');
+    else if(permission==='denied') box.innerHTML=empty('FileVideo','동영상을 보려면 접근을 허용해 주세요','grant','동영상 접근 허용');
+    else if(permission==='error') box.innerHTML=empty('RefreshCw','동영상을 불러올 수 없습니다','refresh','다시 시도');
+    else box.innerHTML=android?empty('FolderOpen','동영상이 없습니다','refresh','새로고침'):empty('FolderOpen','동영상이 없습니다','open','파일 열기');
+  }
   if(tab!==2 && !query && (permission==='limited' || (permission==='denied' && items.length))) {
     const label=permission==='limited'?'선택한 동영상만 표시 중':'전체 동영상 접근이 꺼져 있습니다';
     box.insertAdjacentHTML('afterbegin',`<div class="accessNote">${label}<button data-action="grant">권한 변경</button></div>`);
   }
   syncSelection();
 }
+let libraryParts=[];
+function libraryPart(part,first) {
+  if(first)libraryParts=[];
+  libraryParts.push(...part);
+}
+function takeLibraryParts() {
+  const rows=libraryParts;
+  libraryParts=[];
+  return rows;
+}
+function indexVideo(v) {
+  v.path=v.path??v.folder+'/';
+  searchNames.delete(v);
+  videoIndex.set(v.id,v);
+  return Object.assign(v,state[v.id]);
+}
 function libraryLoaded(data,access) {
   permission=access;
-  videos=data.map(v=>{
-    v.path=v.path??v.folder+'/';
-    return Object.assign(v,state[v.id]);
-  });
+  videoIndex.clear();
+  videos=data.map(indexVideo);
   checkFolder();
   render();
+}
+function libraryDelta(updates,removed,access) {
+  permission=access;
+  for(const id of removed)videoIndex.delete(id);
+  for(const v of updates)indexVideo(v);
+  videos=Array.from(videoIndex.values());
+  checkFolder();
+  if(!current)render();
 }
 function hidePanel() {
   $('#shade').hidden=true;
@@ -162,7 +264,7 @@ function toggleFavorite(v) {
   toast(v.favorite?'즐겨찾기에 추가했습니다':'즐겨찾기에서 삭제했습니다');
 }
 function navigate(i) {
-  tab=i; folder=null; hero=0;
+  tab=i; setFolder(null); hero=0;
   $('#search').value=''; $('#searchBox').hidden=true;
   render(); window.scrollTo(0,0);
 }
@@ -174,14 +276,18 @@ function back() {
   else if(!$('#settingsPage').hidden) closeSettings();
   else if(selected) selectEntry(null);
   else if(!$('#searchBox').hidden) closeSearch();
-  else if(folder) {folder=prefs.flat?null:parentPath(folder);render();window.scrollTo(0,0);}
+  else if(folder) {setFolder(prefs.flat?null:parentPath(folder));render();window.scrollTo(0,0);}
   else if(tab) navigate(0);
   else if(android) android.finishApp();
 }
 function closeSearch() {
   $('#search').value=''; $('#searchBox').hidden=true; render();
 }
-$('#search').oninput=render;
+$('#search').oninput=()=>{
+  clearTimeout(searchTimer);
+  if(videos.length<=300)return render();
+  searchTimer=setTimeout(()=>render(true),110);
+};
 document.addEventListener('error',e=>{if(e.target.tagName==='IMG')e.target.hidden=true},true);
 document.addEventListener('click',e=>{
   if(e.target===$('#shade'))return hidePanel();
@@ -196,7 +302,10 @@ document.addEventListener('click',e=>{
   switch(a) {
     case 'home': return navigate(0);
     case 'tab': return navigate(i);
-    case 'folder': folder=b.dataset.folder; render(); window.scrollTo(0,0); return;
+    case 'clear-cache': return confirmCache();
+    case 'empty-cache': return android?.thumbnails(true);
+    case 'more-items': return loadMore();
+    case 'folder': setFolder(b.dataset.folder); render(); window.scrollTo(0,0); return;
     case 'back': return back();
     case 'search': $('#searchBox').hidden=false; $('#search').focus(); window.scrollTo(0,0); render(); return;
     case 'close-search': return closeSearch();

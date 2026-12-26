@@ -71,10 +71,12 @@ with sync_playwright() as p:
         loc("#newName").fill(invalid)
         submit()
         expect(loc("[role=alert]")).to_be_visible()
+    page.evaluate("prefs.folderSort={'DCIM/Trip/':{sort:1,ascending:true},'DCIM/Trip/Day 2/':{sort:2,ascending:false}}")
     loc("#newName").fill("여행")
     submit()
     renamed = '[data-folder="DCIM/여행/"]'
     loc(renamed).click()
+    assert page.evaluate("sort===1 && ascending && prefs.folderSort['DCIM/여행/Day 2/'].sort===2 && !prefs.folderSort['DCIM/Trip/']")
     expect(loc('[data-folder="DCIM/여행/Day 2/"]')).to_have_count(1)
     expect(loc(".card")).to_have_count(2)
     first = '[data-id=a].card .entry'
@@ -120,7 +122,7 @@ with sync_playwright() as p:
     expect(loc("#settingsPage .setting:visible")).to_have_count(2)
     click("general")
     expect(loc("#settingsGeneral .setting")).to_have_count(8)
-    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 0.0.12 (v12)")
+    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 0.0.13 (v13)")
     assert loc("#settingsGeneral .setting").last.evaluate("el=>!el.matches('button,a')")
     click("choose-theme")
     loc('[data-action=theme]').nth(2).click()

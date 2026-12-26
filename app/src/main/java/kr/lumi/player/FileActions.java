@@ -33,7 +33,7 @@ final class FileActions {
     private static final int MEDIA_CONSENT=21, TREE=22, DOCUMENT=23, LEGACY_WRITE=24;
     private static final String STORAGE=LinkedFolders.AUTHORITY;
     private static final String WRITE=Manifest.permission.WRITE_EXTERNAL_STORAGE;
-    private final Activity owner;
+    private final MainActivity owner;
     private final VideoLibrary library;
     private final ContentResolver resolver;
     private final Executor worker;
@@ -42,7 +42,7 @@ final class FileActions {
     private String key, newName;
     private boolean deleting;
 
-    FileActions(Activity owner, VideoLibrary library, Executor worker, Consumer<String> refresh) {
+    FileActions(MainActivity owner, VideoLibrary library, Executor worker, Consumer<String> refresh) {
         this.owner=owner;
         this.library=library;
         this.worker=worker;
@@ -248,7 +248,13 @@ final class FileActions {
 
     private void message(String text) {Toast.makeText(owner,text,Toast.LENGTH_SHORT).show();}
     private void cancel() {finish(null,false);}
-    private void success() {finish(deleting?"삭제했습니다":"이름을 변경했습니다",deleting);}
+    private void success() {
+        if(target.uri==null && !deleting) {
+            String parent=key.substring(0,key.lastIndexOf('/',key.length()-2)+1);
+            owner.moveFolderSort(key,parent+newName+"/");
+        }
+        finish(deleting?"삭제했습니다":"이름을 변경했습니다",deleting);
+    }
     private void failure() {finish("변경할 수 없습니다. 파일과 저장소 권한을 확인해 주세요.",false);}
     private void finish(String text,boolean deleted) {
         target=null;

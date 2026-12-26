@@ -14,6 +14,10 @@ function refreshSettings() {
   $('#autoNext').checked=prefs.autoNext!==false;
   $('#nomedia').checked=prefs.nomedia!==false;
   $('#showHidden').checked=!!prefs.showHidden;
+  if(section==='catalog' && android?.thumbnails) {
+    $('#thumbCache').hidden=false;
+    android.thumbnails(false);
+  }
   if(section==='catalog' && android?.linkedFolders) {
     const links=JSON.parse(android.linkedFolders());
     $('#linkedFolders').hidden=!links.length && !prefs.showHidden && prefs.nomedia!==false;
@@ -21,16 +25,23 @@ function refreshSettings() {
       <button data-action="unlink-folder" data-key="${escapeHtml(link.key)}" aria-label="${escapeHtml(link.path)} 연결 해제">해제</button></div>`).join('');
   }
 }
-function saveSettings() {
+function cacheInfo(bytes,cleared) {
+  $('#cacheUsage').textContent='저장 공간 '+(size(bytes)||'0 B');
+  if(cleared)toast('썸네일 캐시를 비웠습니다');
+}
+function confirmCache() {
+  dialog('썸네일 캐시를 비울까요?',`<p>동영상과 재생 기록은 유지됩니다. 썸네일은 필요할 때 다시 만듭니다.</p>
+    <div class="confirm"><button data-action="close">취소</button><button class="primary" data-action="empty-cache">비우기</button></div>`);
+}
+function saveSettings(filterChanged=false) {
   localStorage.setItem('preferences',JSON.stringify(prefs));
   android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden,!!prefs.backgroundAudio,
     !!prefs.autoResume,prefs.autoNext!==false,hideDelay());
   refreshSettings();
-  checkFolder();
-  render();
+  if(filterChanged){checkFolder();render()}
 }
 for(const key of ['nomedia','showHidden','backgroundAudio','autoResume','autoNext']) {
-  $('#'+key).onchange=e=>{prefs[key]=e.target.checked;saveSettings()};
+  $('#'+key).onchange=e=>{prefs[key]=e.target.checked;saveSettings(key==='nomedia'||key==='showHidden')};
 }
 function chooseDelay() {
   dialog('조작 버튼 자동 숨김',`<div class="themes delays">${hideDelays.map(seconds=>
@@ -104,7 +115,7 @@ function updateSettings(option,fromNative=false) {
     applyTheme();
     refreshSettings();
     checkFolder();
-    if(android && rates)android.frameRates(false);
+    if(android && rates)android.frameRates(false,'');
   }
   if(!fromNative) {
     android?.updateSettings?.(option==='clear');
@@ -185,6 +196,7 @@ function editSelected(deleting) {
   previewEdit(isFolder,key,deleting);
 }
 function discardDeleted(key) {
+  if(key.endsWith('/'))moveFolderSort(key);
   discardState(videos.filter(v=>v.id===key || (key.endsWith('/') && v.path.startsWith(key))).map(v=>v.id));
 }
 function discardState(ids) {
@@ -217,6 +229,7 @@ function previewEdit(isFolder,key,deleting) {
     e.preventDefault();
     if(deleting) {
       const removed=videos.filter(match);
+      if(isFolder)moveFolderSort(key);
       discardState(removed.map(v=>v.id));
       for(const v of removed)if(v.src?.startsWith('blob:'))URL.revokeObjectURL(v.src);
       videos=videos.filter(v=>!match(v));
@@ -229,6 +242,7 @@ function previewEdit(isFolder,key,deleting) {
       if(videos.some(v=>!match(v) && (isFolder?v.path.startsWith(next):v.path+v.name===next)))
         return error('같은 이름이 있습니다.');
       if(isFolder) {
+        moveFolderSort(key,next);
         for(const v of videos.filter(match)) {
           v.path=next+v.path.slice(key.length);
           v.folder=pathName(v.path);

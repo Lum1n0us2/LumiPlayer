@@ -1,6 +1,12 @@
 package kr.lumi.player;
 
 import android.widget.CheckBox;
+import android.widget.EditText;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.inputmethod.InputMethodManager;
+import java.text.Normalizer;
+import java.util.HashMap;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import java.util.ArrayList;
@@ -8,6 +14,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import android.icu.text.Collator;
 import android.icu.text.RuleBasedCollator;
 import java.util.Locale;
@@ -58,13 +65,17 @@ final class BasicLibrary extends LinearLayout {
     private static final String[] KEYS={"수정일","제목","크기","길이","재생일","재생 상태","해상도","경로","프레임률","파일 형식"};
     private final RuleBasedCollator collator=(RuleBasedCollator)Collator.getInstance(Locale.KOREAN);
     private final SharedPreferences options;
-    private final TextView sortButton;
-    private final Consumer<Boolean> setRates;
+    private final TextView sortButton,searchButton;
+    private final EditText search;
+    private TextView cacheLabel;
+    private final Map<String,String> names=new HashMap<>();
+    private final Runnable filterRows=()->{populate();listToTop();};
+    private final BiConsumer<Boolean,String> setRates;
     private boolean ascending;
     private int sort;
 
     BasicLibrary(MainActivity owner, VideoLibrary library, Executor executor, FileActions files,
-                 Runnable refresh, Runnable pick, Runnable grant, Consumer<String> play,Consumer<Boolean> setRates) {
+                 Runnable refresh, Runnable pick, Runnable grant, Consumer<String> play,BiConsumer<Boolean,String> setRates) {
         super(owner);
         this.owner=owner;
         this.refresh=refresh;
@@ -106,8 +117,23 @@ final class BasicLibrary extends LinearLayout {
         sortButton.setMinWidth(dp(82));
         sortButton.setMinHeight(dp(48));
         sortButton.setOnClickListener(v->chooseSort());
+        searchButton=link("검색",()->toggleSearch());
+        tools.addView(searchButton,dp(48),dp(48));
         tools.addView(sortButton);
         content.addView(tools,-1,dp(62));
+        search=new EditText(owner);
+        search.setHint("동영상 제목 검색");
+        search.setSingleLine();
+        search.setVisibility(GONE);
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {}
+            public void afterTextChanged(Editable text) {
+                removeCallbacks(filterRows);
+                if(search.getVisibility()==VISIBLE)postDelayed(filterRows,all.length()>300?110:0);
+            }
+        });
+        content.addView(search,-1,dp(48));
         list=new ListView(owner);
         list.setDivider(null);
         list.setAdapter(new Videos());
@@ -161,9 +187,35 @@ final class BasicLibrary extends LinearLayout {
         return b;
     }
 
+    private void listToTop() {list.setSelection(0);}
+
+    private static String normalized(String value) {
+        return Normalizer.normalize(value,Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+    }
+    private void toggleSearch() {
+        boolean opening=search.getVisibility()!=VISIBLE;
+        searchButton.setText(opening?"닫기":"검색");
+        search.setVisibility(opening?VISIBLE:GONE);
+        InputMethodManager keyboard=owner.getSystemService(InputMethodManager.class);
+        if(opening) {
+            select(null);
+            search.requestFocus();
+            if(keyboard!=null)keyboard.showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);
+        } else {
+            if(keyboard!=null)keyboard.hideSoftInputFromWindow(search.getWindowToken(),0);
+            search.setText("");
+            populate();
+        }
+    }
     private void open(boolean groups,String path) {
+        if(search.getVisibility()==VISIBLE)toggleSearch();
+        boolean wasRates=needsRates();
         folderMode=groups;
         directory=path;
+        int local=path.isEmpty()?0:options.getInt("folderSort:"+path,0);
+        sort=local==0?options.getInt("sort",0):Math.abs(local)-1;
+        ascending=local==0?options.getBoolean("ascending",false):local>0;
+        if(wasRates || needsRates())setRates.accept(needsRates(),directory);
         select(null);
         populate();
         list.setSelection(0);
@@ -174,6 +226,7 @@ final class BasicLibrary extends LinearLayout {
             if(page!=ROOT)settingsPage(ROOT);else showSettings(false);
         }
         else if(selected!=null)select(null);
+        else if(search.getVisibility()==VISIBLE)toggleSearch();
         else if(!directory.isEmpty())open(true,directory.substring(0,directory.lastIndexOf('/',directory.length()-2)+1));
         else if(!folderMode)open(true,"");
         else return false;
@@ -196,12 +249,14 @@ final class BasicLibrary extends LinearLayout {
     private static String path(JSONObject v) {return v.optString("path",v.optString("folder")+"/");}
     private void populate() {
         rows.clear();
+        String query=normalized(search.getText().toString().trim());
         Map<String,JSONObject> groups=new LinkedHashMap<>();
         for(int i=0;i<all.length();i++) {
             JSONObject item=all.optJSONObject(i);
             String path=path(item);
             if(!path.startsWith(directory))continue;
-            if(!folderMode || path.equals(directory)) {
+            if(!query.isEmpty() && !names.computeIfAbsent(item.optString("name"),BasicLibrary::normalized).contains(query))continue;
+            if(!query.isEmpty() || !folderMode || path.equals(directory)) {
                 rows.add(item);
                 continue;
             }
@@ -221,19 +276,20 @@ final class BasicLibrary extends LinearLayout {
             } catch(org.json.JSONException e) {throw new IllegalStateException(e);}
         }
         rows.addAll(groups.values());
-        if(rows.isEmpty() && !directory.isEmpty()) {open(true,"");return;}
+        if(query.isEmpty() && rows.isEmpty() && !directory.isEmpty()) {open(true,"");return;}
         if(selected!=null && rows.stream().noneMatch(v->key(v).equals(selected)))select(null);
         folders.setTextColor(folderMode?accent:muted);
         videos.setTextColor(folderMode?muted:accent);
         folders.setSelected(folderMode);
         videos.setSelected(!folderMode);
-        count.setText(!folderMode?getResources().getString(R.string.video_count,rows.size()):
+        count.setText(!query.isEmpty()?"검색 결과  "+rows.size():!folderMode?getResources().getString(R.string.video_count,rows.size()):
                 directory.isEmpty()?getResources().getString(R.string.folder_count,rows.size()):
                 getResources().getString(R.string.folder_back,directory.substring(0,directory.length()-1)));
         sortRows();
     }
 
     void show(JSONArray data,String mode) {
+        names.clear();
         all=data;
         populate();
         boolean denied=mode.equals("denied");
@@ -278,11 +334,18 @@ final class BasicLibrary extends LinearLayout {
                     "backgroundAudio",options.getBoolean("backgroundAudio",false));
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 0.0.12 (v12)",null,null);
+            addSetting("버전 기록","LumiPlayer 0.0.13 (v13)",null,null);
         } else {
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
             addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
             addCheck("숨겨진 파일 표시","점(.)으로 시작하는 파일과 폴더를 표시합니다.","showHidden",hidden);
+            LinearLayout clearCache=addSetting("썸네일 캐시","사용량 확인 중","비우기",()->
+                    dialog().setTitle("썸네일 캐시를 비울까요?")
+                            .setMessage("동영상과 재생 기록은 유지됩니다. 썸네일은 필요할 때 다시 만듭니다.")
+                            .setNegativeButton("취소",null)
+                            .setPositiveButton("비우기",(d,i)->owner.thumbnailInfo(true)).show());
+            cacheLabel=(TextView)((LinearLayout)clearCache.getChildAt(0)).getChildAt(1);
+            owner.thumbnailInfo(false);
             JSONArray folders=library.linked.links();
             if(hidden || !respect || folders.length()>0) {
                 addSetting("폴더 연결","Android가 목록에 제공하지 않는 영상은 해당 폴더를 연결해 불러올 수 있습니다.","＋",owner::linkFolder);
@@ -292,6 +355,12 @@ final class BasicLibrary extends LinearLayout {
                 }
             }
         }
+    }
+
+    void cacheInfo(long bytes,boolean cleared) {
+        if(cacheLabel!=null)cacheLabel.setText(getResources().getString(R.string.cache_usage,
+                android.text.format.Formatter.formatFileSize(owner,bytes)));
+        if(cleared)Toast.makeText(owner,"썸네일 캐시를 비웠습니다",Toast.LENGTH_SHORT).show();
     }
 
     private LinearLayout addSetting(String title,String description,String end,Runnable click) {
@@ -375,6 +444,8 @@ final class BasicLibrary extends LinearLayout {
         accent=dark?0xff72abff:0xff0066ff;
         setBackgroundColor(dark?0xff191a1c:Color.WHITE);
         recolor(content,oldInk,oldMuted,oldAccent);
+        search.setTextColor(ink);
+        search.setHintTextColor(muted);
         ((BaseAdapter)list.getAdapter()).notifyDataSetChanged();
         if(settings.getVisibility()==VISIBLE)settingsPage(page);
     }
@@ -402,7 +473,11 @@ final class BasicLibrary extends LinearLayout {
                     if(clear)sortRows();
                     else {
                         applyTheme();
-                        applySort(0,false);
+                        boolean wasRates=needsRates();
+                        sort=0;
+                        ascending=false;
+                        if(wasRates)setRates.accept(false,"");
+                        sortRows();
                         refresh.run();
                     }
                     Toast.makeText(getContext(),clear?"사용 기록을 삭제했습니다":"설정을 초기화했습니다",Toast.LENGTH_SHORT).show();
@@ -416,7 +491,7 @@ final class BasicLibrary extends LinearLayout {
                 if(key.startsWith("seen:") || key.startsWith("status:") || key.startsWith("position:"))edit.remove(key);
         } else {
             for(String key:options.getAll().keySet())
-                if(key.startsWith("aspect:") || key.startsWith("caption:") || key.startsWith("speed:"))edit.remove(key);
+                if(key.startsWith("aspect:") || key.startsWith("caption:") || key.startsWith("speed:") || key.startsWith("folderSort:"))edit.remove(key);
             edit.remove("autoResume").remove("autoNext").remove("hideDelay");
             edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");
         }
@@ -464,10 +539,11 @@ final class BasicLibrary extends LinearLayout {
         boolean wasRates=needsRates();
         sort=key;
         ascending=asc;
-        options.edit().putInt("sort",sort).putBoolean("ascending",ascending).apply();
+        if(directory.isEmpty())options.edit().putInt("sort",sort).putBoolean("ascending",ascending).apply();
+        else options.edit().putInt("folderSort:"+directory,(sort+1)*(ascending?1:-1)).apply();
         sortRows();
         list.setSelection(0);
-        if(wasRates!=needsRates())setRates.accept(needsRates());
+        if(wasRates!=needsRates())setRates.accept(needsRates(),directory);
     }
 
     private String label(JSONObject v) {
@@ -525,6 +601,7 @@ final class BasicLibrary extends LinearLayout {
     }
     private final class Row extends LinearLayout {
         final ImageView thumb;
+        volatile String request;
         final TextView name,detail;
         Row() {
             super(BasicLibrary.this.getContext());
@@ -559,14 +636,16 @@ final class BasicLibrary extends LinearLayout {
             if(item.has("group"))detail.setText(getResources().getString(R.string.folder_videos,item.optInt("count")));
             else detail.setText(seconds>0?getResources().getString(R.string.folder_duration,
                     folder,seconds/60,seconds%60):folder);
-            if(id.equals(thumb.getTag()))return;
-            thumb.setTag(id);
+            String version=library.version(id);
+            if(version!=null && version.equals(request))return;
+            request=version;
             thumb.setImageResource(R.drawable.launcher);
             executor.execute(()->{
-                byte[] bytes=library.thumbnail(id,false);
+                if(version==null || !version.equals(request))return;
+                byte[] bytes=library.thumbnail(id,version,false);
                 if(bytes==null)return;
                 Bitmap image=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
-                thumb.post(()->{if(id.equals(thumb.getTag()))thumb.setImageBitmap(image);});
+                thumb.post(()->{if(version.equals(request))thumb.setImageBitmap(image);});
             });
         }
     }

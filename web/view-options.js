@@ -45,9 +45,17 @@ function browse(items) {
     if(v.path===prefix) {files.push(v);continue}
     const key=prefs.flat?v.path:prefix+v.path.slice(prefix.length).split('/')[0]+'/';
     if(!groups.has(key)) {
-      groups.set(key,{...v,name:pathName(key),path:key,kind:extension(v)||v.mime,cover:v.thumb,count:0,size:0,duration:0});
+      groups.set(key,{...v,name:pathName(key),path:key,kind:extension(v)||v.mime,cover:v.thumb,representative:v,count:0,size:0,duration:0});
     }
     const g=groups.get(key);
+    if(compare(v,g.representative)<0) {
+      g.representative=v;
+      g.cover=v.thumb;
+      g.kind=extension(v)||v.mime;
+      g.fps=v.fps;
+      g.width=v.width;
+      g.height=v.height;
+    }
     g.count++;
     g.size+=v.size||0;
     g.duration+=v.duration||0;
@@ -117,13 +125,41 @@ function optionsPanel() {
   };
   refresh();
 }
-function applyOptions() {
-  const oldRates=needsRates();
-  if(draft.flat && !prefs.flat && folder && !videos.some(v=>v.path===folder))folder=null;
-  Object.assign(prefs,draft);
-  ({sort,ascending,list,display}=draft);
-  if(android && oldRates!==needsRates()) {
+function updateRates(oldRates,oldFolder=folder) {
+  if(android && (oldRates!==needsRates() || (needsRates() && oldFolder!==folder))) {
     if(needsRates())toast('동영상 프레임률을 확인하고 있습니다');
-    android.frameRates(needsRates());
+    android.frameRates(needsRates(),folder||'');
   }
+}
+function setFolder(path) {
+  const oldRates=needsRates(),oldFolder=folder;
+  folder=path;
+  const order=(path && prefs.folderSort?.[path]) || prefs;
+  sort=order.sort||0;
+  ascending=order.ascending??(sort===1);
+  updateRates(oldRates,oldFolder);
+}
+function moveFolderSort(from,to) {
+  if(!prefs.folderSort)return;
+  for(const [key,value] of Object.entries(prefs.folderSort)) {
+    if(!key.startsWith(from))continue;
+    if(to)prefs.folderSort[to+key.slice(from.length)]=value;
+    delete prefs.folderSort[key];
+  }
+  localStorage.setItem('preferences',JSON.stringify(prefs));
+}
+function applyOptions() {
+  const oldRates=needsRates(),oldFolder=folder;
+  Object.assign(prefs,{list:draft.list,display:draft.display,flat:draft.flat});
+  ({sort,ascending,list,display}=draft);
+  if(folder) {
+    prefs.folderSort??={};
+    prefs.folderSort[folder]={sort,ascending};
+  } else Object.assign(prefs,{sort,ascending});
+  if(draft.flat && folder && !videos.some(v=>v.path===folder)) {
+    folder=null;
+    sort=prefs.sort||0;
+    ascending=prefs.ascending??(sort===1);
+  }
+  updateRates(oldRates,oldFolder);
 }

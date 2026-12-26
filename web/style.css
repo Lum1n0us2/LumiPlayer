@@ -79,6 +79,8 @@ em{font-style:normal;margin:0 8px}
 .empty h3{font-size:17px;font-weight:500}
 .permit{padding:12px 0;color:var(--tint)}
 .loading{background:var(--hover);border-radius:8px;aspect-ratio:16/9;animation:fade 1s infinite alternate}
+#moreItems{width:100%;margin-top:18px;min-height:48px;color:var(--tint)}
+#thumbCache i{font-style:normal;color:var(--tint);font-size:14px}
 #shade,#player,#controls{position:fixed;inset:0;z-index:300}
 #shade{background:#10121869;display:grid;place-items:center}
 body:has(#shade:not([hidden])){overflow:hidden}

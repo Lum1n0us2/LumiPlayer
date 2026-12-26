@@ -31,7 +31,16 @@
 - **설정 → 목록**에서 **.nomedia 인식**과 **숨겨진 파일 표시**를 따로 설정합니다. 기본값은 각각 켜짐과 꺼짐입니다. 현재 폴더나 상위 폴더의 `.nomedia` 파일이 확인되면 해당 폴더 아래의 영상이 제외됩니다. 점으로 시작하는 파일이나 숨겨진 폴더 안의 영상을 보려면 숨겨진 파일 표시를 켜세요. 두 조건에 모두 해당하면 .nomedia 인식도 꺼야 합니다.
 - Android가 색인하지 않은 영상을 보려면 숨겨진 파일 표시를 켜거나 .nomedia 인식을 끈 다음 **폴더 연결**에서 로컬 폴더를 지정하세요. 상위 폴더까지 확인하려면 그 폴더를 연결하세요. Android가 읽기를 허용한 범위에서만 표시됩니다. 연결 해제는 폴더와 파일을 삭제하지 않습니다.
 
-첫 프레임률 조회에는 시간이 걸릴 수 있습니다. 값이 없는 영상은 정렬 방향에 관계없이 끝에 표시합니다. Android System WebView가 없거나 105 미만인 경우 또는 렌더링 프로세스 종료 시에는 폴더 탐색, 파일 관리, 정렬, 설정과 재생을 지원하는 기본 목록으로 전환합니다.
+## 대용량 라이브러리
+
+- Android 11 이상에서 동영상 전체 접근을 허용하면 첫 조회 후 저장소별로 영상 정보를 보관합니다. 변경이 없으면 목록을 재사용합니다. 변경이 있거나 **새로고침**을 누르면 영상 ID와 변경 번호를 대조해 추가·수정된 영상의 상세 정보만 다시 읽고 삭제된 항목을 제외합니다. Android가 미디어 색인을 다시 만들거나 앱 캐시가 지워지면 전체 정보를 다시 읽을 수 있습니다.
+- Android 10 이하 또는 일부 영상만 허용한 경우에는 접근 가능한 목록을 다시 조회합니다. **폴더 연결**로 추가한 위치는 별도로 확인합니다.
+- 폴더 안에서 **보기 및 정렬 → 적용**을 누르면 해당 경로의 정렬 기준과 방향을 기억합니다. 따로 설정하지 않은 폴더는 첫 화면의 정렬을 따릅니다. 앱에서 폴더 이름을 바꾸면 하위 폴더의 정렬도 유지합니다. **설정 초기화**로 폴더별 정렬을 지울 수 있습니다.
+- **설정 → 목록 → 썸네일 캐시**에서 사용량을 확인하고 **비우기**를 누르면 원본과 재생 기록은 유지되고 썸네일은 필요할 때 다시 생성됩니다. 앱이 보관하는 썸네일의 한도는 메모리 8 MiB, 저장 공간 96 MiB 또는 4,096개입니다.
+- 검색은 대소문자를 구분하지 않습니다. WebView 목록은 검색어를 더 입력하면 이전 검색 결과에서 다시 찾고, 항목은 스크롤에 맞춰 72개씩 표시합니다. 아직 화면에 표시되지 않은 영상도 재생 순서에 포함됩니다.
+- 프레임률 정렬이나 표시를 선택하면 해당 범위의 영상에서 프레임률을 읽고 다시 사용합니다. 처음에는 시간이 걸릴 수 있습니다. 값이 없는 영상은 정렬 방향에 관계없이 끝에 표시합니다.
+
+Android System WebView가 없거나 105 미만인 경우 또는 렌더링 프로세스 종료 시에는 폴더 탐색, 파일 관리, 정렬, 설정과 재생을 지원하는 기본 목록으로 전환합니다.
 
 ## 이어보기와 재생 옵션
 
@@ -75,17 +84,18 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 브라우저에서 공용 UI를 확인하려면 `python3 -m http.server 3000 --directory web`을 실행하고 로컬 주소를 여세요. 브라우저에서 이름 변경과 삭제는 현재 탭의 미리보기에만 적용됩니다. 파일 변경과 CC 및 재생 옵션 메뉴는 Android 앱에서 사용할 수 있습니다. Python Playwright, Chromium, FFmpeg를 설치한 환경에서 다음 검사를 실행할 수 있습니다.
 
 - `python3 tests/library.py`로 MP4 재생과 파일 목록 동작을 검사합니다.
+- `python3 tests/catalog.py`로 모의 영상 2만 건의 검색, 목록 갱신, 스크롤과 재생 순서, 폴더별 정렬과 캐시 메뉴를 검사합니다.
 - `python3 tests/sorting.py`로 정렬과 표시 설정, 폴더 탐색, 제한된 접근 상태의 UI를 검사합니다.
 - `python3 tests/management.py`로 길게 누르기, 이름 변경, 삭제, 설정과 기록 관리를 검사합니다.
 - `python3 tests/settings.py`로 설정 이동, 자동 숨김 시간 저장과 초기화, 테마 선택과 두 필터의 조합을 확인합니다.
 - `python3 tests/playback.py`는 Android 연결을 모의해 시각과 배터리 표시, 터치 잠금, 제스처별 명령, 이전·다음 순서, 가로·세로 버튼 배치와 자동 숨김, 전체 화면 전환과 PiP 요청을 확인합니다.
 - `python3 tests/display.py`는 가로와 세로 MP4를 생성해 장면 미리보기와 탐색 취소, 속도 복원, 밝기와 음량 표시, 터치 잠금, 표시 모드, 두 손가락 확대 및 축소, 이동 범위와 설정 복원을 검사합니다.
 
-디버그 빌드 후 폴더 권한, 목록 필터, 영상 크기와 이동 범위, 밝기와 음량의 변화량, 한글 자막 인코딩과 SMI 변환, 재생 순서와 반복, APK의 WebView 파일을 검사할 수 있습니다.
+디버그 빌드 후 폴더 권한, 목록 필터, 영상 크기와 이동 범위, 밝기와 음량의 변화량, 한글 자막 인코딩과 SMI 변환, 재생 순서와 반복, APK의 WebView 파일, 영상 5만 건의 변경 판별과 썸네일 캐시를 검사할 수 있습니다.
 
 ```sh
 classes="app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes:$ANDROID_HOME/platforms/android-35/android.jar"
-javac -cp "$classes" -d build/checks tests/FolderChecks.java tests/ListFilterChecks.java tests/VideoGeometryChecks.java tests/PlayerLevelsChecks.java tests/CaptionTextChecks.java tests/AssetChecks.java tests/PlaybackQueueChecks.java
+javac -cp "$classes" -d build/checks tests/FolderChecks.java tests/ListFilterChecks.java tests/VideoGeometryChecks.java tests/PlayerLevelsChecks.java tests/CaptionTextChecks.java tests/AssetChecks.java tests/PlaybackQueueChecks.java tests/LibraryIndexChecks.java
 java -ea -cp "build/checks:$classes" kr.lumi.player.FolderChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.ListFilterChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.VideoGeometryChecks
@@ -93,6 +103,7 @@ java -ea -cp "build/checks:$classes" kr.lumi.player.PlayerLevelsChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.CaptionTextChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.AssetChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.PlaybackQueueChecks
+java -ea -cp "build/checks:$classes" kr.lumi.player.LibraryIndexChecks
 ```
 
 ## 프리릴리즈

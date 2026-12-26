@@ -559,6 +559,7 @@ async function importFile(f) {
     c.getContext('2d').drawImage(probe,0,0,c.width,c.height);
     const item={id,src,thumb:c.toDataURL('image/jpeg',.86),name:f.name,duration:probe.duration,size:f.size,modified:f.lastModified,width:probe.videoWidth,height:probe.videoHeight,mime:f.type,folder:'불러온 파일',path:'불러온 파일/',...state[id]};
     videos.unshift(item);
+    videoIndex.set(item.id,item);
     return item;
   }catch{URL.revokeObjectURL(src);toast('재생 가능한 동영상을 선택해 주세요')}
 }

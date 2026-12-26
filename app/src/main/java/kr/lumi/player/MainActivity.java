@@ -47,6 +47,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -68,6 +70,8 @@ public final class MainActivity extends Activity {
             ? Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED : "";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService images=Executors.newFixedThreadPool(2);
+    private volatile Publication published;
     private WebView browser;
     private BasicLibrary basic;
     private BasicPlayer controller;
@@ -86,7 +90,9 @@ public final class MainActivity extends Activity {
     private VideoSurface video;
     private boolean ready, active, dark, fullscreen;
     private volatile int generation;
-    private boolean watching, dirty, picking, requesting, includeRates;
+    private boolean watching, dirty, picking, requesting;
+    private volatile boolean includeRates;
+    private String ratePath="";
     private final Runnable refreshChanges=()->{
         if(active && ready && !picking && !requesting && !files.busy() && video==null)scan(null);
     };
@@ -108,6 +114,7 @@ public final class MainActivity extends Activity {
             if(deleted!=null) {
                 SharedPreferences.Editor edit=options.edit();
                 for(String key:options.getAll().keySet()) {
+                    if(deleted.endsWith("/") && key.startsWith("folderSort:"+deleted))edit.remove(key);
                     if(!key.startsWith("aspect:") && !key.startsWith("caption:sync:")
                             && !key.startsWith("speed:") && !key.startsWith("bookmarks:")
                             && !key.startsWith("position:"))continue;
@@ -170,6 +177,17 @@ public final class MainActivity extends Activity {
         browser.loadUrl(ORIGIN+"index.html");
     }
 
+    void moveFolderSort(String from,String to) {
+        SharedPreferences.Editor edit=options.edit();
+        String prefix="folderSort:"+from;
+        for(String key:options.getAll().keySet()) {
+            if(key.startsWith(prefix))
+                edit.putInt("folderSort:"+to+key.substring(prefix.length()),options.getInt(key,0)).remove(key);
+        }
+        edit.apply();
+        if(browser!=null)js("moveFolderSort("+JSONObject.quote(from)+","+JSONObject.quote(to)+")");
+    }
+
     private void useBasicLibrary() {
         if(video!=null)command("stop",0);
         if(browser!=null) {
@@ -178,11 +196,11 @@ public final class MainActivity extends Activity {
             browser=null;
         }
         applyNativeTheme();
-        basic=new BasicLibrary(this,library,worker,files,()->scan(null),this::pickFile,this::requestAccess,
-                this::requestBasicVideo,enabled->{
-                    includeRates=enabled;
-                    if(enabled)scan(null);
-                });
+        published=null;
+        scannedOnResume=false;
+        ratePath="";
+        basic=new BasicLibrary(this,library,images,files,()->scan(null),this::pickFile,this::requestAccess,
+                this::requestBasicVideo,this::requestRates);
         includeRates=basic.needsRates();
         root.addView(basic);
         ready=true;
@@ -205,7 +223,7 @@ public final class MainActivity extends Activity {
                 String path=u.getPath().substring(1);
                 try {
                     if(path.startsWith("thumb/")) {
-                        byte[] data=library.thumbnail(path.substring(6),"1".equals(u.getQueryParameter("large")));
+                        byte[] data=library.thumbnail(path.substring(6),u.getQueryParameter("v"),"1".equals(u.getQueryParameter("large")));
                         if(data!=null) return new WebResourceResponse("image/jpeg",null,new ByteArrayInputStream(data));
                     }
                     if(UI_ASSET.matcher(path).matches()) {
@@ -234,7 +252,7 @@ public final class MainActivity extends Activity {
             requestAccess();
             return;
         }
-        if(!scannedOnResume)scan(null);
+        if(!scannedOnResume)scan(null,dirty || !watching);
     }
 
     private void requestAccess() {
@@ -248,10 +266,22 @@ public final class MainActivity extends Activity {
             requestPermissions(Build.VERSION.SDK_INT>=34?new String[]{READ,LIMITED}:new String[]{READ},ACCESS);
         }
     }
-    private void scan(Uri picked) {
+    private void requestRates(boolean enabled,String path) {
+        String scope=path==null?"":path;
+        boolean changed=includeRates!=enabled || !ratePath.equals(scope);
+        includeRates=enabled;
+        ratePath=scope;
+        if(changed && enabled)scan(null,false);
+    }
+    private void scan(Uri picked) {scan(picked,true);}
+    private void scan(Uri picked,boolean verify) {
         scannedOnResume=true;
         dirty=false;
         ui.removeCallbacks(refreshChanges);
+        if(watching && !allowed(READ) && !hasLimitedAccess()) {
+            getContentResolver().unregisterContentObserver(changes);
+            watching=false;
+        }
         if(!watching && (allowed(READ)||hasLimitedAccess())) {
             try {
                 getContentResolver().registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,true,changes);
@@ -262,26 +292,29 @@ public final class MainActivity extends Activity {
         }
         final int revision=++generation;
         final boolean rates=includeRates;
+        final String scope=ratePath;
         final ListFilter filter=new ListFilter(options.getBoolean("nomedia",true),options.getBoolean("showHidden",false));
         final String access=allowed(READ)?"full":hasLimitedAccess()?"limited":"denied";
         worker.execute(()->{
             try {
                 if(revision!=generation && picked==null)return;
-                JSONArray rows=library.scan(!access.equals("denied"),picked,filter,
+                JSONArray rows=library.scan(access,picked,filter,verify,
                         ()->generation!=revision || Thread.currentThread().isInterrupted());
                 String id=library.getSelectedId();
                 if(revision!=generation || isDestroyed())return;
-                if(rates && library.hasMissingRates(rows)) {
-                    publishRows(rows,access,revision,null);
-                    rows=library.withFrameRates(rows,()->generation!=revision || Thread.currentThread().isInterrupted());
-                }
                 publishRows(rows,access,revision,picked!=null?id:null);
+                if(rates && includeRates && library.hasMissingRates(rows,scope)) {
+                    JSONArray enriched=library.withFrameRates(rows,scope,
+                            ()->!includeRates || generation!=revision || Thread.currentThread().isInterrupted());
+                    if(enriched.length()==rows.length())publishRows(enriched,access,revision,null);
+                }
                 if(picked!=null && id==null)ui.post(()->{
                     if(revision==generation && !isDestroyed())failure();
                 });
             } catch(Exception error) {
                 ui.post(()->{
                     if(revision!=generation || isDestroyed())return;
+                    published=null;
                     if(basic!=null)basic.show(new JSONArray(),"error");
                     else js("libraryLoaded([],'error')");
                 });
@@ -289,22 +322,75 @@ public final class MainActivity extends Activity {
         });
     }
 
+    // Published rows are immutable. VideoLibrary reuses the same object until a file or its metadata changes.
+    private static final class Publication {
+        final JSONArray rows;
+        final String access;
+        final Map<String,JSONObject> entries=new HashMap<>();
+        Publication(JSONArray rows,String access) {
+            this.rows=rows;
+            this.access=access;
+            for(int i=0;i<rows.length();i++) {
+                JSONObject item=rows.optJSONObject(i);
+                entries.put(item.optString("id"),item);
+            }
+        }
+    }
+
+    private String sendRows(JSONArray rows,int revision) {
+        // Avoid a multi-megabyte JavaScript expression on large first loads.
+        if(rows.length()<=400)return rows.toString();
+        for(int i=0;i<rows.length();i+=400) {
+            if(revision!=generation || isDestroyed())break;
+            JSONArray part=new JSONArray();
+            for(int n=i;n<Math.min(rows.length(),i+400);n++)part.put(rows.opt(n));
+            String code="libraryPart("+part+","+(i==0)+")";
+            ui.post(()->{if(revision==generation && !isDestroyed())js(code);});
+        }
+        return "takeLibraryParts()";
+    }
+
     private void publishRows(JSONArray rows,String access,int revision,String playId) {
         if(revision!=generation || isDestroyed())return;
-        String data=rows.toString();
+        Publication old=published;
+        boolean same=old!=null && rows==old.rows && access.equals(old.access);
+        Publication next=same?old:new Publication(rows,access);
+        JSONArray updates=new JSONArray(),removed=new JSONArray();
+        if(!same && old!=null) {
+            for(Map.Entry<String,JSONObject> e:next.entries.entrySet())
+                if(e.getValue()!=old.entries.get(e.getKey()))updates.put(e.getValue());
+            for(String id:old.entries.keySet())if(!next.entries.containsKey(id))removed.put(id);
+        }
+        boolean changed=old==null || !access.equals(old.access) || updates.length()>0 || removed.length()>0;
+        String message;
+        if(!changed || basic!=null)message="";
+        else if(old==null)message="libraryLoaded("+sendRows(rows,revision)+",'"+access+"')";
+        else message="libraryDelta("+sendRows(updates,revision)+","+removed+",'"+access+"')";
         ui.post(()->{
             if(revision!=generation || isDestroyed())return;
+            published=next;
             boolean restore=playId==null && video==null && playback!=null && playback.backgroundActive()
                     && library.find(playback.id())!=null;
             if(basic!=null) {
-                basic.show(rows,access);
+                if(changed)basic.show(rows,access);
                 if(playId!=null)requestBasicVideo(playId);
             } else {
-                String code="libraryLoaded("+data+",'"+access+"')";
+                String code=message;
                 if(playId!=null)code+=";navigate(1);playVideo(byId("+JSONObject.quote(playId)+"))";
-                js(code);
+                if(!code.isEmpty())js(code);
             }
             if(restore)showVideo(library.target(playback.id()),playback.position());
+        });
+    }
+    void thumbnailInfo(boolean clear) {
+        images.execute(()->{
+            if(clear)library.cache.clear();
+            long bytes=library.cache.bytes();
+            ui.post(()->{
+                if(isDestroyed())return;
+                if(basic!=null)basic.cacheInfo(bytes,clear);
+                else js("cacheInfo("+bytes+","+clear+")");
+            });
         });
     }
     private void pickFile() {
@@ -392,15 +478,12 @@ public final class MainActivity extends Activity {
 
     private final class Bridge {
         @JavascriptInterface public void initialize(boolean rates) {
-            ui.post(()->{includeRates=rates;ready=true;loadLibrary();});
+            ui.post(()->{published=null;includeRates=rates;ready=true;scannedOnResume=false;loadLibrary();});
         }
+        @JavascriptInterface public void thumbnails(boolean clear) {ui.post(()->thumbnailInfo(clear));}
         @JavascriptInterface public void refresh(){ui.post(()->scan(null));}
-        @JavascriptInterface public void frameRates(boolean enabled) {
-            ui.post(()->{
-                boolean changed=includeRates!=enabled;
-                includeRates=enabled;
-                if(changed && enabled) scan(null);
-            });
+        @JavascriptInterface public void frameRates(boolean enabled,String path) {
+            ui.post(()->requestRates(enabled,path));
         }
         @JavascriptInterface public void edit(boolean folder,String key,boolean delete) {
             ui.post(()->{if(video==null && active)files.edit(folder,key,delete);});
@@ -933,6 +1016,10 @@ public final class MainActivity extends Activity {
         loadLibrary();
         picking=false;
     }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if(library!=null && !images.isShutdown())images.execute(library.cache::trimMemory);
+    }
     @Override protected void onStop(){
         visible=false;
         ui.removeCallbacks(clock);
@@ -954,6 +1041,7 @@ public final class MainActivity extends Activity {
         generation++;
         if(watching)getContentResolver().unregisterContentObserver(changes);
         worker.shutdownNow();
+        images.shutdownNow();
         subtitles.shutdownNow();
         frames.shutdown();
         ui.removeCallbacksAndMessages(null);
