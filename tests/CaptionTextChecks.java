@@ -38,6 +38,29 @@ public final class CaptionTextChecks {
         assert CaptionText.priority("movie.mp4","movie.mp4.srt")==-1;
         assert CaptionText.priority("movie.mp4","movie.jpg")==-1;
         assert CaptionText.priority("movie.mp4","other.srt")==-1;
-        System.out.println("Korean encodings, SAMI timing, blank cues, size limits and sibling matches passed.");
+        assert "ko".equals(CaptionText.language("여행.mp4","여행.ko.srt"));
+        assert "en".equals(CaptionText.language("여행.mp4","여행.EN.SRT"));
+        assert "en".equals(CaptionText.language("여행.mp4","여행.eng.srt"));
+        assert "ko".equals(CaptionText.language("여행.mp4","여행.ko-KR.ssa"));
+        assert "en".equals(CaptionText.language("여행.1.mp4","여행.1.en_US.VTT"));
+        assert "".equals(CaptionText.language("여행.mp4","여행.smi"));
+        assert "".equals(CaptionText.language("여행.en.mp4","여행.en.srt"));
+        assert "ko".equals(CaptionText.language("여름.mp4",decomposed+".ko.srt"));
+        for(String other:new String[]{"여행2.ko.srt","여행2.smi","여행사.en.ass","여행.ko2.ssa",
+                "여행.mp4.vtt","여행.en.bak.srt","여행.01.srt","여행.srt.bak","여행..ssa"})
+            assert CaptionText.language("여행.mp4",other)==null:other;
+        assert CaptionText.language("여행2.mp4","여행.en.srt")==null;
+        assert CaptionText.format("a.srt")==CaptionText.Format.SRT;
+        assert CaptionText.format("a.sami")==CaptionText.Format.SAMI;
+        assert CaptionText.format("a.ass")==CaptionText.Format.SSA;
+        assert CaptionText.format("a.SSA")==CaptionText.Format.SSA;
+        assert CaptionText.format("a.VTT")==CaptionText.Format.VTT;
+        assert CaptionText.format("a.txt")==null;
+        assert CaptionText.warning(CaptionText.Format.SRT,"1\n00:00:00,000 --> 00:00:01,000\n안녕")==null;
+        assert CaptionText.warning(CaptionText.Format.SAMI,"<SYNC Start=0><P Class=KRCC>첫<br>줄")==null;
+        assert CaptionText.warning(CaptionText.Format.SSA,"Dialogue: {\\k40}한글")!=null;
+        assert CaptionText.warning(CaptionText.Format.VTT,"WEBVTT\n\n00:01.000 --> 00:03.000 line:15%\n한글")!=null;
+        assert CaptionText.warning(CaptionText.Format.SRT,"<i>강조</i>")!=null;
+        System.out.println("Subtitle decoding, timing, exact filenames, language tags and effects passed.");
     }
 }

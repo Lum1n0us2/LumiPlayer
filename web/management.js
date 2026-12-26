@@ -117,7 +117,7 @@ function confirmSettings(option) {
   const clear=option==='clear';
   dialog(clear?'사용 기록을 삭제할까요?':'설정을 초기화할까요?',
     `<p>${clear?'재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기, 북마크는 유지됩니다.':
-    '재생 속도, 화면 비율, 자막, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록과 즐겨찾기, 북마크, 폴더 고정 및 제외는 유지됩니다.'}</p>
+    '재생 속도, 화면 비율, 자막 연결과 모양, 음성 트랙과 싱크, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록과 즐겨찾기, 북마크, 폴더 고정 및 제외는 유지됩니다.'}</p>
     <div class="confirm"><button data-action="close">취소</button>
     <button class="primary" data-action="confirm" data-option="${option}">${clear?'기록 삭제':'초기화'}</button></div>`);
 }

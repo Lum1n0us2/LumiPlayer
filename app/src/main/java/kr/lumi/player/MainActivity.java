@@ -64,7 +64,8 @@ public final class MainActivity extends Activity {
     private PlaybackMenu playbackMenu;
     private AlertDialog resumeDialog;
     private Runnable pendingPlayback,pendingError;
-    private boolean choosingCaption,resumeAfterPicker;
+    private boolean choosingCaption,resumeAfterPicker,rememberCaption;
+    private CaptionSession captionPickerTarget;
     private final ExecutorService subtitles=Executors.newSingleThreadExecutor();
     private final ExecutorService frames=Executors.newSingleThreadExecutor();
     private SeekPreview scene;
@@ -535,14 +536,17 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,"파일 선택기를 열 수 없습니다",Toast.LENGTH_SHORT).show();
         }
     }
-    void pickCaption() {
+    void pickCaption(boolean remember) {
         if(captions==null || !active || picking)return;
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        // Android document providers use several unrelated MIME types for SMI and ASS.
+        rememberCaption=remember && captions.canRemember();
+        if(rememberCaption)picker.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        // Providers use unrelated MIME types (including plain text) for subtitle files.
         try {
             startActivityForResult(picker,CAPTION);
+            captionPickerTarget=captions;
             picking=choosingCaption=true;
             resumeAfterPicker=playback.playing();
             command("pause",0);
@@ -561,8 +565,10 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request==CAPTION) {
             choosingCaption=false;
-            if(captions!=null && result==RESULT_OK && data!=null && data.getData()!=null)
-                captions.selected(data.getData());
+            if(captions!=null && captions==captionPickerTarget && result==RESULT_OK && data!=null && data.getData()!=null)
+                captions.selected(data.getData(),rememberCaption,data.getFlags());
+            captionPickerTarget=null;
+            rememberCaption=false;
             return;
         }
         if(request==RESELECT) {
@@ -959,7 +965,7 @@ public final class MainActivity extends Activity {
         scene=new SeekPreview(this,item.playbackUri,frames);
         root.addView(scene,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         nextBatteryCheck=0;
-        if(!ExternalVideo.temporary(id))captions.autoLoad(item);
+        captions.autoLoad(item);
         if(controller!=null)controller.captionInset();
         else js("captionInset()");
         ui.removeCallbacks(clock);
@@ -1023,6 +1029,7 @@ public final class MainActivity extends Activity {
             playbackMenu=null;
         }
         if(captions!=null) {
+            captionPickerTarget=null;
             captions.close();
             root.removeView(captions.view);
             captions=null;

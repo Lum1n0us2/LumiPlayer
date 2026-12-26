@@ -489,7 +489,7 @@ final class BasicLibrary extends LinearLayout {
             owner.thumbnailInfo(false);
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 1.0.4 (v18)",null,null);
+            addSetting("버전 기록","LumiPlayer 1.0.5 (v19)",null,null);
         } else if(level==CONTROLS) {
             controlSettings();
         } else {
@@ -655,7 +655,7 @@ final class BasicLibrary extends LinearLayout {
     private void confirm(boolean clear) {
         dialog().setTitle(clear?"사용 기록을 삭제할까요?":"설정을 초기화할까요?")
                 .setMessage(clear?"재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기, 북마크는 유지됩니다.":
-                        "재생 속도, 제스처, 화면 비율, 자막, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록, 즐겨찾기, 북마크, 재생목록과 폴더 고정·제외는 유지됩니다.")
+                        "재생 속도, 제스처, 화면 비율, 자막 연결과 모양, 음성 트랙과 싱크, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록, 즐겨찾기, 북마크, 재생목록과 폴더 고정·제외는 유지됩니다.")
                 .setNegativeButton("취소",null).setPositiveButton(clear?"기록 삭제":"초기화",(d,i)->{
                     updateOptions(options,clear);
                     // Apply the change to the bundled UI if the device upgrades WebView later.
@@ -686,7 +686,8 @@ final class BasicLibrary extends LinearLayout {
                 if(key.startsWith("seen:") || key.startsWith("status:") || key.startsWith("position:"))edit.remove(key);
         } else {
             for(String key:options.getAll().keySet())
-                if(key.startsWith("aspect:") || key.startsWith("caption:") || key.startsWith("speed:") || key.startsWith("folderSort:"))edit.remove(key);
+                if(key.startsWith("aspect:") || key.startsWith("caption:") || key.startsWith("audio:")
+                        || key.startsWith("speed:") || key.startsWith("folderSort:"))edit.remove(key);
             Controls.reset(edit);
             edit.remove("autoResume").remove("autoNext").remove("hideDelay").remove("resumeAfterInterruption");
             edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");

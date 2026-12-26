@@ -13,7 +13,8 @@ import java.util.Set;
 final class VideoState {
     private static final String CHANGES="fileChanges";
     private static final String[] KEYS={"bookmarks:", "seen:", "position:", "status:",
-            "speed:", "aspect:", "caption:sync:"};
+            "speed:", "aspect:", "caption:sync:", "audio:sync:", "audio:track:",
+            "caption:choice:", "caption:uri:", "caption:name:"};
 
     private VideoState() {}
 
@@ -32,6 +33,8 @@ final class VideoState {
                     marks.addAll(prefs.getStringSet(next,java.util.Collections.emptySet()));
                     edit.putStringSet(next,marks);
                 }
+                case "audio:track:", "caption:choice:", "caption:uri:", "caption:name:" ->
+                        edit.putString(next,prefs.getString(old,""));
                 case "seen:" -> edit.putLong(next,prefs.getLong(old,0));
                 case "speed:" -> edit.putFloat(next,prefs.getFloat(old,1));
                 default -> edit.putInt(next,prefs.getInt(old,0));

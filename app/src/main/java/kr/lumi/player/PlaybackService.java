@@ -26,6 +26,8 @@ import android.os.SystemClock;
 import android.widget.Toast;
 
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -55,6 +57,7 @@ public final class PlaybackService extends Service {
         PlaybackService service() {return PlaybackService.this;}
     }
     private static final String CHANNEL="playback", PLAY="play", PAUSE="pause", STOP="stop";
+    private static final String PREVIOUS="previous",NEXT="next";
     private static final int NOTIFICATION=7;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final AudioAttributes attributes=new AudioAttributes.Builder()
@@ -83,7 +86,7 @@ public final class PlaybackService extends Service {
     private PlayerMessage atB;
     private long sleepAt;
     private final Runnable sleep=this::checkTimer;
-    private String id,title;
+    private String id,title,pendingAudio;
     private boolean prepared,ended,foreground,hasAudio,background,muted,focused;
     private boolean startWhenReady,skipFailures;
     private float speed=1f,appliedSpeed=1f;
@@ -188,7 +191,14 @@ public final class PlaybackService extends Service {
                     if(mp==player && listener!=null)listener.changed();
                 }
                 @Override public void onTracksChanged(Tracks tracks) {
-                    if(mp==player)hasAudio=tracks.isTypeSelected(C.TRACK_TYPE_AUDIO);
+                    if(mp!=player)return;
+                    hasAudio=tracks.isTypeSelected(C.TRACK_TYPE_AUDIO);
+                    if(pendingAudio!=null && tracks.containsType(C.TRACK_TYPE_AUDIO)) {
+                        TrackSelectionOverride choice=AudioChoice.resolve(pendingAudio,tracks);
+                        pendingAudio=null;
+                        if(choice!=null)mp.setTrackSelectionParameters(mp.getTrackSelectionParameters()
+                                .buildUpon().setOverrideForType(choice).build());
+                    }
                 }
                 @Override public void onPlaybackStateChanged(int state) {
                     if(mp!=player)return;
@@ -201,7 +211,7 @@ public final class PlaybackService extends Service {
                             abandonFocus();
                             if(listener==null || !listener.screenVisible())startWhenReady=false;
                             leaveForeground();
-                        } else if(foreground)updateMetadata();
+                        } else if(session!=null)updateMetadata();
                         if(startWhenReady)play();else changed();
                     } else if(state==Player.STATE_ENDED && !ended) {
                         // Finish dispatching the old item's callbacks before changing tracks.
@@ -269,10 +279,16 @@ public final class PlaybackService extends Service {
         speed=temporary()?fallback:options.getFloat("speed:"+id,fallback);
         if(!PlaybackSpeed.valid(speed))speed=fallback;
         renderers.durationUs=renderers.delayUs=0;
+        pendingAudio=null;
+        renderers.audioOffset=new AudioOffset.Request(temporary()?0:options.getInt("audio:sync:"+id,0));
+        String language=options.getString("caption:language","ko");
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT,false)
-                .setPreferredTextLanguage("ko").setSelectUndeterminedTextLanguage(true).build());
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false)
+                .setPreferredTextLanguage(language.isEmpty()?null:language)
+                .setSelectUndeterminedTextLanguage(false).build());
         player.setMediaItem(MediaItem.fromUri(item.playbackUri));
+        if(!temporary())pendingAudio=options.getString("audio:track:"+id,null);
         if(listener!=null)listener.track(item,start);
         player.prepare();
     }
@@ -308,6 +324,8 @@ public final class PlaybackService extends Service {
     private void playbackStarted() {
         skipFailures=true;
         queue.started();
+        // "Previous" in shuffle becomes available when the first output is confirmed.
+        if(session!=null)changed();
         if(queue.failures()>0)
             Toast.makeText(this,"재생할 수 없는 동영상 "+queue.failures()+"개를 건너뛰었습니다",Toast.LENGTH_SHORT).show();
     }
@@ -403,6 +421,33 @@ public final class PlaybackService extends Service {
         return true;
     }
 
+    void rememberAudio(Format format) {
+        pendingAudio=null;
+        if(!temporary())options.edit().putString("audio:track:"+id,AudioChoice.serialize(format)).apply();
+    }
+
+    int audioDelay() {return renderers==null?0:renderers.audioOffset.milliseconds;}
+
+    void audioDelay(int milliseconds) {
+        int delay=AudioOffset.normalize(milliseconds);
+        if(renderers==null || delay==audioDelay())return;
+        renderers.audioOffset=new AudioOffset.Request(delay);
+        if(!temporary())options.edit().putInt("audio:sync:"+id,delay).apply();
+        if(!prepared || ended || !hasAudio)return;
+        if(renderers.passthrough() && delay!=0) {
+            // Re-select a PCM decoder when leaving an encoded output path.
+            player.stop();
+            player.prepare();
+        } else if(player.isCurrentMediaItemSeekable()) {
+            // Media3 can elide a seek to the same millisecond. Toggle adjacent
+            // milliseconds to flush queued audio without cumulative drift.
+            long now=player.getCurrentPosition();
+            long adjacent=now^1L;
+            if(duration()>0 && adjacent>=duration())adjacent=Math.max(0,now-1);
+            player.seekTo(adjacent);
+        }
+    }
+
     void subtitleDelay(int milliseconds) {
         if(renderers==null)return;
         long delay=milliseconds*1000L;
@@ -427,6 +472,7 @@ public final class PlaybackService extends Service {
             changed();
             return;
         }
+        if(hasAudio && !muted)ensureSession();
         // A failed replay must not overwrite a previously confirmed completion.
         if(ended)progress.reset();
         if(pointB>=0 && (ended || position()>=pointB))seek(pointA);
@@ -463,7 +509,7 @@ public final class PlaybackService extends Service {
             leaveForeground();
         } else if(hasAudio && playing()) {
             if(background)enterForeground();
-            if(!requestFocus())pause();
+            if(!requestFocus())pause();else ensureSession();
         }
         float level=muted?0:1;
         player.setVolume(level);
@@ -565,59 +611,88 @@ public final class PlaybackService extends Service {
     @android.annotation.SuppressLint("NotificationPermission")
     private void changed() {
         if(listener!=null)listener.changed();
-        if(!foreground)return;
+        if(session==null)return;
         boolean running=playing();
         long actions=PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE
                 |PlaybackState.ACTION_SEEK_TO|PlaybackState.ACTION_STOP;
+        if(canSkip(-1))actions|=PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+        if(canSkip(1))actions|=PlaybackState.ACTION_SKIP_TO_NEXT;
         session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
                 .addCustomAction(STOP,"재생 종료",R.drawable.stop)
                 .setState(running?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,position(),running?appliedSpeed:0f)
                 .build());
-        getSystemService(NotificationManager.class).notify(NOTIFICATION,notification());
+        if(foreground)getSystemService(NotificationManager.class).notify(NOTIFICATION,notification());
+    }
+
+    private boolean canSkip(int direction) {
+        return prepared && !interrupted() && queue!=null && canMove(direction);
+    }
+    private void skip(int direction) {
+        // A previously issued PendingIntent can outlive the last queue edit.
+        if(canSkip(direction) && (foreground || (listener!=null && listener.screenVisible())))move(direction);
     }
 
     private PendingIntent transport(String action) {
         Intent i=new Intent(this,PlaybackService.class).setAction(action);
         return PendingIntent.getService(this,0,i,PendingIntent.FLAG_IMMUTABLE);
     }
+    private Notification.Action transportButton(int icon,String label,String action) {
+        return new Notification.Action.Builder(icon,label,transport(action)).build();
+    }
+
     private Notification notification() {
-        boolean running=playing();
-        return new Notification.Builder(this,CHANNEL)
+        boolean running=playing(),previous=canSkip(-1),next=canSkip(1);
+        Notification.Builder card=new Notification.Builder(this,CHANNEL)
                 .setSmallIcon(R.drawable.playback)
                 .setContentTitle(title).setContentText(running?"재생 중":"일시 정지")
                 .setContentIntent(session.getController().getSessionActivity())
                 .setCategory(Notification.CATEGORY_TRANSPORT).setOnlyAlertOnce(true)
-                .setShowWhen(false).setOngoing(running).setDeleteIntent(transport(STOP))
-                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())
-                        .setShowActionsInCompactView(0,1))
-                .addAction(new Notification.Action.Builder(running?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,
-                        running?"일시 정지":"재생",transport(running?PAUSE:PLAY)).build())
-                .addAction(new Notification.Action.Builder(R.drawable.stop,"재생 종료",transport(STOP)).build())
-                .build();
+                .setShowWhen(false).setOngoing(running).setDeleteIntent(transport(STOP));
+        if(previous)card.addAction(transportButton(android.R.drawable.ic_media_previous,"이전 영상",PREVIOUS));
+        card.addAction(running?transportButton(android.R.drawable.ic_media_pause,"일시 정지",PAUSE)
+                :transportButton(android.R.drawable.ic_media_play,"재생",PLAY));
+        if(next)card.addAction(transportButton(android.R.drawable.ic_media_next,"다음 영상",NEXT));
+        card.addAction(transportButton(R.drawable.stop,"재생 종료",STOP));
+        Notification.MediaStyle style=new Notification.MediaStyle().setMediaSession(session.getSessionToken());
+        if(previous || next)style.setShowActionsInCompactView(0,1,2);
+        else style.setShowActionsInCompactView(0,1);
+        return card.setStyle(style).build();
     }
+
     private void updateMetadata() {
         session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION,duration()).build());
     }
-    private void enterForeground() {
-        if(foreground)return;
-        NotificationChannel channel=new NotificationChannel(CHANNEL,"미디어 재생",NotificationManager.IMPORTANCE_LOW);
-        channel.setSound(null,null);
-        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+    // Headset transport works while the player is visible even when background
+    // audio is disabled. Only an opted-in foreground service survives screen-off.
+    private void ensureSession() {
+        if(session!=null)return;
         session=new MediaSession(this,"LumiPlayer");
         session.setSessionActivity(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE));
         updateMetadata();
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() {play();}
+            @Override public void onPlay() {
+                if(foreground || (listener!=null && listener.screenVisible()))play();
+            }
             @Override public void onPause() {pause();}
             @Override public void onStop() {close(false);}
+            @Override public void onSkipToPrevious() {skip(-1);}
+            @Override public void onSkipToNext() {skip(1);}
             @Override public void onSeekTo(long pos) {seek((int)Math.max(0,Math.min(duration(),pos)));}
             @Override public void onCustomAction(String action,android.os.Bundle extras) {
                 if(STOP.equals(action))close(false);
             }
         });
         session.setActive(true);
+    }
+
+    private void enterForeground() {
+        if(foreground)return;
+        NotificationChannel channel=new NotificationChannel(CHANNEL,"미디어 재생",NotificationManager.IMPORTANCE_LOW);
+        channel.setSound(null,null);
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        ensureSession();
         try {
             // Start while the playback screen is visible, before background start restrictions apply.
             startForegroundService(new Intent(this,PlaybackService.class));
@@ -632,10 +707,11 @@ public final class PlaybackService extends Service {
     }
     private void leaveForeground() {
         if(session==null)return;
-        if(player!=null)player.setWakeMode(C.WAKE_MODE_NONE);
-        foreground=false;
         session.release();
         session=null;
+        if(!foreground)return;
+        if(player!=null)player.setWakeMode(C.WAKE_MODE_NONE);
+        foreground=false;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
@@ -645,6 +721,8 @@ public final class PlaybackService extends Service {
         else if(PLAY.equals(action))play();
         else if(PAUSE.equals(action))pause();
         else if(STOP.equals(action))close(false);
+        else if(PREVIOUS.equals(action))skip(-1);
+        else if(NEXT.equals(action))skip(1);
         return START_NOT_STICKY;
     }
     @Override public void onTaskRemoved(Intent rootIntent) {close(false);}

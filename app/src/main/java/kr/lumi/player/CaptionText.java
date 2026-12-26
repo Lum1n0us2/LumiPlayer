@@ -8,7 +8,10 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.MissingResourceException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,20 +52,69 @@ final class CaptionText {
         throw new IOException("자막의 문자 인코딩을 인식할 수 없습니다");
     }
 
-    static int priority(String video,String file) {
-        if(video==null || file==null)return -1;
-        int ext=video.lastIndexOf('.'),dot=file.lastIndexOf('.');
-        if(dot<1)return -1;
-        int rank=switch(file.substring(dot+1).toLowerCase(Locale.ROOT)) {
-            case "srt" -> 0;
-            case "smi","sami" -> 1;
-            case "ass","ssa" -> 2;
-            default -> -1;
+    enum Format { SRT, SAMI, SSA, VTT }
+
+    static Format format(String file) {
+        if(file==null || file.lastIndexOf('.')<1)return null;
+        return switch(file.substring(file.lastIndexOf('.')+1).toLowerCase(Locale.ROOT)) {
+            case "srt" -> Format.SRT;
+            case "smi","sami" -> Format.SAMI;
+            case "ass","ssa" -> Format.SSA;
+            case "vtt" -> Format.VTT;
+            default -> null;
         };
-        if(rank<0)return -1;
+    }
+
+    // Keep language recognition strict: a second extension is not necessarily a language.
+    private static final Pattern LANGUAGE=Pattern.compile("([A-Za-z]{2,3})(?:[-_][A-Za-z]{4})?(?:[-_](?:[A-Za-z]{2}|[0-9]{3}))?");
+    private static final class Languages {
+        static final Map<String,String> codes=new HashMap<>();
+        static {
+            codes.put("chi","zh");
+            codes.put("ger","de");
+            codes.put("fre","fr");
+            for(String code:Locale.getISOLanguages()) {
+                codes.put(code,code);
+                try {codes.put(Locale.forLanguageTag(code).getISO3Language(),code);}
+                catch(MissingResourceException ignored) { /* Two-letter codes are still valid. */ }
+            }
+        }
+    }
+
+    static String baseLanguage(String tag) {
+        if(tag==null)return "";
+        String code=Locale.forLanguageTag(tag.replace('_','-')).getLanguage();
+        return Languages.codes.getOrDefault(code,code);
+    }
+
+    /** Null for unrelated files, empty for the exact stem, otherwise the base ISO language. */
+    static String language(String video,String file) {
+        if(video==null || format(file)==null)return null;
+        int ext=video.lastIndexOf('.');
         String stem=Normalizer.normalize(ext>0?video.substring(0,ext):video,Normalizer.Form.NFC);
-        String caption=Normalizer.normalize(file.substring(0,dot),Normalizer.Form.NFC);
-        return caption.equalsIgnoreCase(stem)?rank:-1;
+        String caption=Normalizer.normalize(file.substring(0,file.lastIndexOf('.')),Normalizer.Form.NFC);
+        if(stem.isEmpty() || !caption.regionMatches(true,0,stem,0,stem.length()))return null;
+        if(caption.length()==stem.length())return "";
+        if(caption.charAt(stem.length())!='.')return null;
+        Matcher match=LANGUAGE.matcher(caption.substring(stem.length()+1));
+        return match.matches()?Languages.codes.get(match.group(1).toLowerCase(Locale.ROOT)):null;
+    }
+
+    static int priority(String video,String file) {
+        return language(video,file)==null?-1:format(file).ordinal();
+    }
+
+    // CaptionSession deliberately uses the user's text appearance instead of embedded styling.
+    private static final Pattern OVERRIDE=Pattern.compile("\\{\\s*\\\\");
+    private static final Pattern HTML_EFFECT=Pattern.compile("(?i)<(?:font|b|i|u|s|ruby|rt|c|span|style)\\b|\\bstyle\\s*=");
+    private static final Pattern SSA_EFFECT=Pattern.compile("(?im)^[ \\t]*Style[ \\t]*:");
+    private static final Pattern VTT_EFFECT=Pattern.compile("(?im)^(?:STYLE|REGION)\\s*$|-->[^\\n]*\\b(?:align|position|line|size|vertical|region):");
+
+    static String warning(Format format,String text) {
+        boolean omitted=OVERRIDE.matcher(text).find() || HTML_EFFECT.matcher(text).find()
+                || (format==Format.SSA && SSA_EFFECT.matcher(text).find())
+                || (format==Format.VTT && VTT_EFFECT.matcher(text).find());
+        return omitted?"지원하지 않는 자막 서식이나 효과는 생략합니다.":null;
     }
 
     // A blank SAMI SYNC ends the previous line. Prefer the Korean paragraph in bilingual files.

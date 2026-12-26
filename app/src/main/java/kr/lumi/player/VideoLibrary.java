@@ -227,6 +227,9 @@ final class VideoLibrary {
     RuntimeException getSelectedError() { return selectedError; }
 
     private List<Uri> savedDocuments() {
+        // Caption grants are not video imports. Reclaim only grants the caption
+        // picker owns, after the last link has been removed or settings reset.
+        Set<String> captionUris=CaptionLinks.prune(prefs,CaptionLinks.access(resolver));
         List<Uri> documents=new ArrayList<>();
         Set<Uri> retained=new HashSet<>();
         for(String value:outputs()) {
@@ -237,6 +240,7 @@ final class VideoLibrary {
         for(UriPermission grant:resolver.getPersistedUriPermissions()) {
             if(!grant.isReadPermission())continue;
             Uri uri=grant.getUri();
+            if(captionUris.contains(uri.toString()))continue;
             if(!DocumentsContract.isTreeUri(uri)) {
                 documents.add(uri);
             } else if(!retained.contains(uri) && StoragePaths.AUTHORITY.equals(uri.getAuthority()) && !grant.isWritePermission()) {

@@ -125,7 +125,7 @@ with sync_playwright() as p:
     expect(loc("#settingsPage .setting:visible")).to_have_count(3)
     click("general")
     expect(loc("#settingsGeneral .setting")).to_have_count(6)
-    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 1.0.4 (v18)")
+    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 1.0.5 (v19)")
     assert loc("#settingsGeneral .setting").last.evaluate("el=>!el.matches('button,a')")
     click("choose-theme")
     loc('[data-action=theme]').nth(2).click()

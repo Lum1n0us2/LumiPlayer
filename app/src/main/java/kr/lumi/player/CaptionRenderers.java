@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.ForwardingRenderer;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RendererConfiguration;
+import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.SampleStream;
 import androidx.media3.exoplayer.text.TextOutput;
@@ -16,10 +17,19 @@ import androidx.media3.exoplayer.text.TextRenderer;
 
 import java.util.ArrayList;
 
-/** Shift only the embedded text renderer's clock. Audio and video keep their timestamps. */
+/** Independent subtitle and audio offsets. Neither changes the video clock. */
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 final class CaptionRenderers extends DefaultRenderersFactory {
     volatile long delayUs,durationUs;
+    volatile AudioOffset.Request audioOffset=new AudioOffset.Request(0);
+    private OffsetAudioSink audio;
+
+    boolean passthrough() {return audio!=null && audio.encoded;}
+
+    @Override protected AudioSink buildAudioSink(Context context,boolean floats,boolean params) {
+        audio=new OffsetAudioSink(super.buildAudioSink(context,floats,params),this);
+        return audio;
+    }
 
     CaptionRenderers(Context context) {super(context);}
 
