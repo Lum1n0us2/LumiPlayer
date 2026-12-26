@@ -2,7 +2,7 @@
 
 기기에 저장된 동영상을 찾아 재생하는 안드로이드 앱입니다. Android 8.0(API 26) 이상과 최신 Android System WebView를 권장합니다.
 
-[1.0.1 정식 APK 다운로드](https://github.com/Lum1n0us2/LumiPlayer/releases/download/v1.0.1/LumiPlayer-v1.0.1.apk) · [버전별 변경 사항](https://github.com/Lum1n0us2/LumiPlayer/releases)
+[1.0.2 정식 APK 다운로드](https://github.com/Lum1n0us2/LumiPlayer/releases/download/v1.0.2/LumiPlayer-v1.0.2.apk) · [버전별 변경 사항](https://github.com/Lum1n0us2/LumiPlayer/releases)
 
 ## 사용법
 
@@ -10,6 +10,7 @@
 
 - 첫 화면이나 폴더 안에서 **수정일 ↓** 등 현재 정렬 기준을 누르면 **보기 및 정렬**이 열립니다. 기준과 방향을 선택한 뒤 **적용**을 누르세요. 목록과 격자를 전환하거나 **표시 항목**에서 썸네일, 확장자, 재생 시간, 해상도 등 표시할 정보를 정할 수 있습니다.
 - **폴더** 탭은 경로별로 분리된 폴더를 보여 줍니다. **계층별**은 상위 폴더부터 열고, **한눈에**는 동영상이 있는 폴더를 한 번에 봅니다. 폴더별 크기와 길이는 포함된 동영상의 합계로 계산합니다.
+- 상위 폴더로 돌아가면 이전에 화면 맨 위에 보이던 항목과 스크롤 위치를 복원합니다. 해당 항목이 사라지면 이전 순서에서 가장 가까운 항목을 표시합니다.
 - 첫 탭은 **폴더**, 다음 탭은 **동영상**입니다. 동영상 탭에서 전체 파일을 볼 수 있습니다. **새로고침**을 누르면 목록을 다시 읽습니다.
 - 폴더나 동영상을 길게 눌러 한 항목을 선택하세요. 화면 하단에 **이름 변경**과 **삭제**가 나타납니다. 뒤로 가거나 선택한 항목을 다시 누르면 선택이 해제됩니다. 동영상의 확장자는 자동으로 유지됩니다.
 - 폴더를 변경할 때는 Android 선택기에서 화면에 표시된 폴더와 같은 폴더를 선택하세요. 다른 경로를 선택하면 작업을 중단합니다. 저장소 루트, 가상 폴더, Android가 보호하는 일부 폴더는 변경할 수 없습니다. **폴더를 삭제하면 하위 폴더와 영상 외 파일도 함께 삭제되며 되돌릴 수 없습니다.**
@@ -42,7 +43,16 @@
 
 Android System WebView가 없거나 105 미만인 경우 또는 렌더링 프로세스 종료 시에는 폴더 탐색, 파일 관리, 정렬, 설정과 재생을 지원하는 기본 목록으로 전환합니다.
 
+## 재생 기록과 오류 처리
+
+- **보기 및 정렬 → 재생 상태**에서 미재생, 시청 중, 완료를 구분합니다. 첫 재생이 시작되기 전에 닫거나 오류가 나면 이전 상태를 유지합니다. 0초로 되감아도 시청 중으로 남고 정상 재생 종료 신호가 오면 완료로 표시합니다.
+- Android 재생 서비스가 재생 중 약 5초마다 현재 영상의 위치가 바뀌었을 때만 기록합니다. 빠른 재생에서는 간격을 줄입니다. 탐색 확정, 일시 정지, 영상 전환 또는 닫기 시에도 바로 저장합니다.
+- 업데이트할 때 기존 이어보기 위치와 즐겨찾기, 북마크를 유지합니다. 이전 기록에서 0초만으로는 시청 완료 여부를 알 수 없으므로 완료로 표시하지 않습니다.
+- 동영상 읽기 권한이 없거나 파일을 찾지 못하면 **파일 다시 선택**, 읽기에 실패하면 **다시 시도**, 지원하지 않는 형식은 **파일 정보**를 이용하세요. 원인이 불명확하면 일반 오류 메시지가 표시됩니다.
+
 ## 이어보기와 재생 옵션
+
+**설정 → 목록 → 오디오 중단 후 자동 재개**는 기본으로 꺼져 있습니다. 켜 두면 통화 등으로 잠시 멈춘 뒤 오디오 사용 권한이 돌아왔을 때만 재생을 이어갑니다. 직접 멈추거나 이어폰을 분리하면 자동으로 다시 재생하지 않습니다.
 
 **설정 → 목록**에서 **자동 이어보기**를 켜면 매번 선택하지 않고 마지막 위치부터 재생합니다. 기본값은 꺼짐입니다. 재생한 지 1초 미만인 영상은 묻지 않고 열며, 끝까지 본 영상은 처음부터 재생합니다. **다음 영상 자동 재생**은 기본으로 켜져 있습니다.
 
@@ -83,6 +93,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 브라우저에서 공용 UI를 확인하려면 `python3 -m http.server 3000 --directory web`을 실행하고 로컬 주소를 여세요. 브라우저에서 이름 변경과 삭제는 현재 탭의 미리보기에만 적용됩니다. 파일 변경과 CC 및 재생 옵션 메뉴는 Android 앱에서 사용할 수 있습니다. Python Playwright, Chromium, FFmpeg를 설치한 환경에서 다음 검사를 실행할 수 있습니다.
 
+- `python3 tests/history.py`는 이전 재생 기록 이관, 이어보기 배너와 서비스 간 위치 전달, 즐겨찾기 유지, 기록 삭제, 폴더 100개의 스크롤 복원을 확인합니다.
 - `python3 tests/library.py`로 MP4 재생과 파일 목록 동작을 검사합니다.
 - `python3 tests/catalog.py`로 모의 영상 2만 건의 검색, 목록 갱신, 스크롤과 재생 순서, 폴더별 정렬과 캐시 메뉴를 검사합니다.
 - `python3 tests/sorting.py`로 정렬과 표시 설정, 폴더 탐색, 제한된 접근 상태의 UI를 검사합니다.
@@ -91,19 +102,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - `python3 tests/playback.py`는 Android 연결을 모의해 시각과 배터리 표시, 터치 잠금, 제스처별 명령, 이전·다음 순서, 가로·세로 버튼 배치와 자동 숨김, 전체 화면 전환과 PiP 요청을 확인합니다.
 - `python3 tests/display.py`는 가로와 세로 MP4를 생성해 장면 미리보기와 탐색 취소, 속도 복원, 밝기와 음량 표시, 터치 잠금, 표시 모드, 두 손가락 확대 및 축소, 이동 범위와 설정 복원을 검사합니다.
 
-디버그 빌드 후 폴더 권한, 목록 필터, 영상 크기와 이동 범위, 밝기와 음량의 변화량, 한글 자막 인코딩과 SMI 변환, 재생 순서와 반복, APK의 WebView 파일, 영상 5만 건의 변경 판별과 썸네일 캐시를 검사할 수 있습니다.
+디버그 빌드 후 재생 상태 전환, 위치 저장, 오류 분류, 오디오 포커스, 폴더 위치 복원, 폴더 권한, 목록 필터, 영상 크기와 이동 범위, 밝기와 음량의 변화량, 한글 자막 인코딩과 SMI 변환, 재생 순서와 반복, APK의 WebView 파일, 영상 5만 건의 변경 판별과 썸네일 캐시를 검사할 수 있습니다.
 
 ```sh
 classes="app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes:$ANDROID_HOME/platforms/android-35/android.jar"
-javac -cp "$classes" -d build/checks tests/FolderChecks.java tests/ListFilterChecks.java tests/VideoGeometryChecks.java tests/PlayerLevelsChecks.java tests/CaptionTextChecks.java tests/AssetChecks.java tests/PlaybackQueueChecks.java tests/LibraryIndexChecks.java
-java -ea -cp "build/checks:$classes" kr.lumi.player.FolderChecks
-java -ea -cp "build/checks:$classes" kr.lumi.player.ListFilterChecks
-java -ea -cp "build/checks:$classes" kr.lumi.player.VideoGeometryChecks
-java -ea -cp "build/checks:$classes" kr.lumi.player.PlayerLevelsChecks
-java -ea -cp "build/checks:$classes" kr.lumi.player.CaptionTextChecks
-java -ea -cp "build/checks:$classes" kr.lumi.player.AssetChecks
-java -ea -cp "build/checks:$classes" kr.lumi.player.PlaybackQueueChecks
-java -ea -cp "build/checks:$classes" kr.lumi.player.LibraryIndexChecks
+mkdir -p build/checks
+javac -cp "$classes" -d build/checks tests/*Checks.java
+for test in tests/*Checks.java; do
+  java -ea -cp "build/checks:$classes" kr.lumi.player."$(basename "$test" .java)" || exit 1
+done
 ```
 
 ## 릴리즈

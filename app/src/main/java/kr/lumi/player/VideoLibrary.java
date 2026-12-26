@@ -40,13 +40,18 @@ final class VideoLibrary {
     private final Context context;
     private final ContentResolver resolver;
     static final class Target {
-        final Uri uri;  // null for a physical folder
+        final Uri uri;  // Original identity for MediaStore edits, null for a physical folder.
+        final Uri playbackUri;  // A newly chosen document can have a more specific grant.
         final String name, path;
         // Folder targets have an ExternalStorageProvider document ID. Legacy videos
         // have a DATA path. Scoped videos are addressed exclusively by URI.
         final String documentId, legacyFile;
         Target(Uri uri, String name, String path, String documentId, String legacyFile) {
+            this(uri,name,path,documentId,legacyFile,uri);
+        }
+        Target(Uri uri,String name,String path,String documentId,String legacyFile,Uri playbackUri) {
             this.uri=uri;
+            this.playbackUri=playbackUri;
             this.name=name;
             this.path=path;
             this.documentId=documentId;
@@ -64,6 +69,7 @@ final class VideoLibrary {
     private int mediaRowsRead,metadataReads;
     private Uri selected;
     private String selectedId;
+    private RuntimeException selectedError;
 
     VideoLibrary(Context context) {
         this.context = context;
@@ -118,6 +124,7 @@ final class VideoLibrary {
         }
     }
     String getSelectedId() { return selectedId; }
+    RuntimeException getSelectedError() { return selectedError; }
 
     private List<Uri> savedDocuments() {
         List<Uri> documents=new ArrayList<>();
@@ -212,7 +219,13 @@ final class VideoLibrary {
             if(cancelled.getAsBoolean())return rows;
             if(!document.equals(selected))addDocument(next,rows,document,filter,indexed);
         }
+        selectedError=null;
         selectedId = selected == null ? null : addDocument(next,rows,selected,filter,indexed);
+        if(selectedId!=null) {
+            Target file=next.get(selectedId);
+            if(file!=null && !selected.equals(file.uri))
+                next.put(selectedId,new Target(file.uri,file.name,file.path,file.documentId,file.legacyFile,selected));
+        }
         // Do not offer a real folder operation on a mixed virtual group.
         if(next.keySet().stream().anyMatch(id->id.startsWith("d") && !id.endsWith("/")))
             next.remove("불러온 파일/");
@@ -358,7 +371,10 @@ final class VideoLibrary {
                 next.put(id,new Target(uri,name,"불러온 파일/",null,null));
                 return id;
             }
-        } catch (RuntimeException unavailable) { return null; }
+        } catch (RuntimeException unavailable) {
+            if(uri.equals(selected))selectedError=unavailable;
+            return null;
+        }
     }
 
     private Cursor documentInfo(Uri uri) {

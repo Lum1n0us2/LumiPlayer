@@ -18,7 +18,7 @@ with sync_playwright() as p:
     page.add_init_script("""
         const fixtures=[
           {id:'a',name:'동영상 10.mp4',path:'DCIM/Trip/',size:2000,modified:2000,seen:3000,position:7,duration:10,width:800,height:400,fps:24},
-          {id:'b',name:'동영상 2.webm',path:'Movies/Trip/',size:4000,modified:1000,seen:1000,duration:25,width:640,height:360,fps:30},
+          {id:'b',name:'동영상 2.webm',path:'Movies/Trip/',size:4000,modified:1000,seen:1000,status:3,duration:25,width:640,height:360,fps:30},
           {id:'c',name:'동영상 3.avi',path:'DCIM/',size:1000,modified:3000,duration:20,width:1920,height:1080}
         ].map(v=>({thumb:'mark.svg?v=1',folder:v.path.split('/').at(-2),...v}));
         window.Lumi={

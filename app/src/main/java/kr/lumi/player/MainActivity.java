@@ -57,7 +57,7 @@ public final class MainActivity extends Activity {
     private CaptionSession captions;
     private PlaybackMenu playbackMenu;
     private AlertDialog resumeDialog;
-    private Runnable pendingPlayback;
+    private Runnable pendingPlayback,pendingError;
     private boolean choosingCaption,resumeAfterPicker;
     private final ExecutorService subtitles=Executors.newSingleThreadExecutor();
     private final ExecutorService frames=Executors.newSingleThreadExecutor();
@@ -77,7 +77,7 @@ public final class MainActivity extends Activity {
     private BasicPlayer controller;
     private String videoId;
     private int previousOrientation;
-    private boolean visible,bound,completed;
+    private boolean visible,bound,historyDirty;
     private boolean rotationLocked,touchLocked;
     private PlayerLevels levels;
     private String lastDisplay,lastOptions;
@@ -109,6 +109,7 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         options=getSharedPreferences("basicLibrary",0);
+        PlaybackHistory.upgrade(options);
         library=new VideoLibrary(getApplicationContext());
         files=new FileActions(this,library,worker,deleted->{
             if(deleted!=null) {
@@ -117,7 +118,8 @@ public final class MainActivity extends Activity {
                     if(deleted.endsWith("/") && key.startsWith("folderSort:"+deleted))edit.remove(key);
                     if(!key.startsWith("aspect:") && !key.startsWith("caption:sync:")
                             && !key.startsWith("speed:") && !key.startsWith("bookmarks:")
-                            && !key.startsWith("position:"))continue;
+                            && !key.startsWith("position:") && !key.startsWith("status:")
+                            && !key.startsWith("seen:"))continue;
                     String id=key.substring(key.lastIndexOf(':')+1);
                     VideoLibrary.Target item=library.target(id);
                     if(id.equals(deleted) || (deleted.endsWith("/") && item!=null && item.path.startsWith(deleted)))
@@ -308,15 +310,20 @@ public final class MainActivity extends Activity {
                             ()->!includeRates || generation!=revision || Thread.currentThread().isInterrupted());
                     if(enriched.length()==rows.length())publishRows(enriched,access,revision,null);
                 }
-                if(picked!=null && id==null)ui.post(()->{
-                    if(revision==generation && !isDestroyed())failure();
-                });
+                if(picked!=null && id==null) {
+                    Throwable error=library.getSelectedError();
+                    ui.post(()->{
+                        if(revision==generation && !isDestroyed())
+                            reportError(error,null,()->scan(picked));
+                    });
+                }
             } catch(Exception error) {
                 ui.post(()->{
                     if(revision!=generation || isDestroyed())return;
                     published=null;
                     if(basic!=null)basic.show(new JSONArray(),"error");
                     else js("libraryLoaded([],'error')");
+                    if(picked!=null)reportError(error,null,()->scan(picked));
                 });
             }
         });
@@ -398,7 +405,10 @@ public final class MainActivity extends Activity {
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try { picking=true; startActivityForResult(intent,OPEN); }
-        catch(ActivityNotFoundException e) {picking=false;js("toast('파일 선택기를 열 수 없습니다')");}
+        catch(ActivityNotFoundException e) {
+            picking=false;
+            Toast.makeText(this,"파일 선택기를 열 수 없습니다",Toast.LENGTH_SHORT).show();
+        }
     }
     void pickCaption() {
         if(captions==null || !active || picking)return;
@@ -459,12 +469,19 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void edit(boolean folder,String key,boolean delete) {
             ui.post(()->{if(video==null && active)files.edit(folder,key,delete);});
         }
+        @JavascriptInterface public boolean importHistory(String records) {
+            return PlaybackHistory.importWeb(options,records);
+        }
+        @JavascriptInterface public String readHistory() {
+            return PlaybackHistory.snapshot(options);
+        }
         @JavascriptInterface public String readSettings() {
             JSONObject data=new JSONObject();
             try {
                 // Preserve the existing WebView theme until it has been shared with the fallback UI.
                 if(options.contains("theme"))data.put("theme",options.getInt("theme",0));
                 data.put("backgroundAudio",options.getBoolean("backgroundAudio",false));
+                data.put("resumeAfterInterruption",options.getBoolean("resumeAfterInterruption",false));
                 data.put("autoResume",options.getBoolean("autoResume",false));
                 data.put("autoNext",options.getBoolean("autoNext",true));
                 data.put("hideDelay",BasicLibrary.hideDelay(options));
@@ -474,12 +491,13 @@ public final class MainActivity extends Activity {
             return data.toString();
         }
         @JavascriptInterface public void saveSettings(int theme,boolean nomedia,boolean hidden,boolean audio,
-                                                     boolean resume,boolean next,int hideDelay) {
+                                                     boolean resume,boolean next,int hideDelay,boolean interruption) {
             if(theme<0 || theme>2)return;
             boolean changed=nomedia!=options.getBoolean("nomedia",true) || hidden!=options.getBoolean("showHidden",false);
             options.edit().putInt("theme",theme).putBoolean("nomedia",nomedia).putBoolean("showHidden",hidden)
                     .putBoolean("backgroundAudio",audio).putBoolean("autoResume",resume)
-                    .putBoolean("autoNext",next).putInt("hideDelay",hideDelay).apply();
+                    .putBoolean("autoNext",next).putInt("hideDelay",hideDelay)
+                    .putBoolean("resumeAfterInterruption",interruption).apply();
             if(changed)ui.post(()->scan(null));
         }
         @JavascriptInterface public void updateSettings(boolean clear) {
@@ -646,6 +664,12 @@ public final class MainActivity extends Activity {
                 @Override public boolean screenVisible() {return visible;}
                 @Override public void track(VideoLibrary.Target item,int start) {showVideo(item,start);}
                 @Override public void changed() {sync();}
+                @Override public void historyChanged(String id) {
+                    if(basic!=null)historyDirty=true;
+                    else if(ready)js("nativeHistory("+JSONObject.quote(id)+","
+                            +PlaybackHistory.position(options,id)/1000d+","+options.getLong("seen:"+id,0)
+                            +","+PlaybackHistory.status(options,id)+")");
+                }
                 @Override public void timerExpired() {
                     resumeAfterPicker=false;
                     if(active)Toast.makeText(MainActivity.this,"취침 타이머로 재생을 멈췄습니다",Toast.LENGTH_SHORT).show();
@@ -669,8 +693,32 @@ public final class MainActivity extends Activity {
     };
 
     private void failure() {
+        String id=playback==null?videoId:playback.id();
+        Throwable error=playback==null?null:playback.failure();
+        List<String> order=playback==null?new ArrayList<>():playback.activeOrder();
+        int attempted=playback==null?PlaybackHistory.position(options,id):playback.retryPosition();
         closePlayer();
-        Toast.makeText(this,"이 동영상을 재생할 수 없습니다",Toast.LENGTH_SHORT).show();
+        Runnable retry=id==null || library.find(id)==null?null:()->requestVideo(id,attempted,order,true,true);
+        reportError(error,id,retry);
+    }
+
+    private void reportError(Throwable error,String id,Runnable retry) {
+        int code=error instanceof androidx.media3.common.PlaybackException ex?ex.errorCode:0;
+        PlaybackIssue issue=PlaybackIssue.classify(code,error);
+        Publication snapshot=published;
+        JSONObject row=id==null || snapshot==null?null:snapshot.entries.get(id);
+        VideoLibrary.Target file=id==null?null:library.target(id);
+        if(row==null && file!=null)row=new JSONObject(java.util.Collections.singletonMap("name",file.name));
+        JSONObject info=row;
+        pendingError=()->PlaybackErrorDialog.show(this,dark,issue,info,this::pickFile,retry);
+        showPendingError();
+    }
+
+    private void showPendingError() {
+        if(!active || isDestroyed() || isFinishing() || isInPictureInPictureMode() || pendingError==null)return;
+        Runnable show=pendingError;
+        pendingError=null;
+        show.run();
     }
     private void closePlayer() {
         if(video!=null)sync();
@@ -682,14 +730,22 @@ public final class MainActivity extends Activity {
         requestVideo(id,0,basic.playbackOrder(id),false);
     }
     private void requestVideo(String id,int saved,List<String> order,boolean resume) {
+        requestVideo(id,saved,order,resume,false);
+    }
+    private void requestVideo(String id,int saved,List<String> order,boolean resume,boolean retry) {
         if(!active || video!=null || resumeDialog!=null || pendingPlayback!=null)return;
         VideoLibrary.Target item=library.target(id);
-        if(!bound || item==null || item.uri==null) {failure();return;}
+        if(item==null || item.uri==null) {reportError(new java.io.FileNotFoundException(),id,null);return;}
+        if(!bound) {reportError(null,id,null);return;}
         if(playback==null) {
-            pendingPlayback=()->requestVideo(id,saved,order,resume);
+            pendingPlayback=()->requestVideo(id,saved,order,resume,retry);
             return;
         }
-        int start=options.getInt("position:"+id,saved);
+        // Retrying a failed "start over" must not jump to the old resume point.
+        int offset=!retry && options.contains("position:"+id)?PlaybackHistory.position(options,id):saved;
+        Publication snapshot=published;
+        JSONObject row=snapshot==null?null:snapshot.entries.get(id);
+        int start=PlaybackHistory.resumePoint(offset,row==null?0:row.optDouble("duration",0));
         if(start<1000 || resume || options.getBoolean("autoResume",false)) {
             playback.open(library,order,id,Math.max(0,start));
             return;
@@ -727,13 +783,12 @@ public final class MainActivity extends Activity {
         if(visible)video.attach(playback.output());
         captions=new CaptionSession(this,playback,id,options,subtitles);
         root.addView(captions.view,1,new FrameLayout.LayoutParams(-1,-1));
-        scene=new SeekPreview(this,item.uri,frames);
+        scene=new SeekPreview(this,item.playbackUri,frames);
         root.addView(scene,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         nextBatteryCheck=0;
         captions.autoLoad(item);
         if(controller!=null)controller.captionInset();
         else js("captionInset()");
-        if(basic!=null)basic.markPlayed(videoId,false);
         ui.removeCallbacks(clock);
         clock.run();
     }
@@ -778,9 +833,7 @@ public final class MainActivity extends Activity {
         video.setKeepScreenOn(playing && visible);
         if(controller!=null) {
             controller.sync(playing,ended?length:now,length);
-            if(ended && !completed)basic.markPlayed(videoId,true);
         } else js("tick("+now/1000d+","+length/1000d+","+!playing+","+ended+","+JSONObject.quote(videoId)+")");
-        completed=ended;
     }
     private void releaseSurface() {
         ui.removeCallbacks(clock);
@@ -804,7 +857,6 @@ public final class MainActivity extends Activity {
         root.removeView(video);
         video=null;
         videoId=null;
-        completed=false;
     }
     void command(String action,double value) {
         if(action.equals("stop")) {
@@ -822,7 +874,11 @@ public final class MainActivity extends Activity {
                 updateOrientation();
             }
             enteringPip=false;
-            if(basic!=null)basic.setVisibility(View.VISIBLE);
+            if(basic!=null) {
+                if(historyDirty)basic.historyChanged();
+                historyDirty=false;
+                basic.setVisibility(View.VISIBLE);
+            }
             if(browser!=null)browser.setVisibility(View.VISIBLE);
             if(dirty && active)ui.post(refreshChanges);
             systemBars();
@@ -937,6 +993,7 @@ public final class MainActivity extends Activity {
         enteringPip=false;
         if(video!=null)video.pictureInPicture(pip);
         showOverlay(!pip);
+        if(!pip)showPendingError();
         if(captions!=null)captions.style();
         if(pip)captionInset(0);
     }
@@ -961,15 +1018,20 @@ public final class MainActivity extends Activity {
     private boolean audioInBackground() {
         return playback!=null && playback.backgroundActive() && !isFinishing() && !isInPictureInPictureMode();
     }
+    private boolean interrupted() {
+        return playback!=null && playback.interrupted();
+    }
     @Override protected void onPause(){
         active=false;scannedOnResume=false;
         cancelInput();
         if(levels!=null)levels.applyBrightness(false);
-        if(video!=null && !enteringPip && !isInPictureInPictureMode() && !audioInBackground())command("pause",0);
+        if(video!=null && !enteringPip && !isInPictureInPictureMode() && !audioInBackground() && !interrupted())command("pause",0);
         super.onPause();
     }
     @Override protected void onResume(){
         super.onResume();active=true;systemBars();
+        showPendingError();
+        if(video!=null && playback!=null)playback.resumeIfFocused();
         // A quick return can coalesce the PiP callbacks. Restore controls from
         // the current window state even if the mode-change callback was skipped.
         if(video!=null && !isInPictureInPictureMode()) {
@@ -993,7 +1055,7 @@ public final class MainActivity extends Activity {
         visible=false;
         ui.removeCallbacks(clock);
         if(video!=null) {
-            if(choosingCaption || audioInBackground()) {
+            if(choosingCaption || audioInBackground() || interrupted()) {
                 sync();
                 video.attach(null);
             } else closePlayer();
@@ -1002,6 +1064,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy(){
         if(resumeDialog!=null)resumeDialog.dismiss();
+        pendingError=null;
         pendingPlayback=null;
         if(playback!=null)playback.observe(null);
         if(audioInBackground())releaseSurface();

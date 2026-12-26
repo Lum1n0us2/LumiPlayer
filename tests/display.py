@@ -59,7 +59,26 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         page.wait_for_timeout(350)
 
     loc("#file").set_input_files(clips)
+    expect(loc(".card")).to_have_count(2)
+    # A1. Neither an immediate close nor a failure before the first frame records playback.
+    page.evaluate("playVideo(visibleFiles[0]);exitPlayer()")
+    assert page.evaluate("visibleFiles[0].status===1 && !visibleFiles[0].seen && !state[visibleFiles[0].id]")
+    for failure, action in [("NotAllowedError","파일 다시 선택"), ("NotReadableError","다시 시도"),
+                            ("NotSupportedError","파일 정보"), ("UnknownError","다시 시도")]:
+        page.evaluate("""name=>{
+            video.play=()=>Promise.reject(new DOMException('',name));
+            playVideo(visibleFiles[0]);
+            delete video.play;
+        }""", failure)
+        expect(loc("#recover")).to_have_text(action)
+        assert page.evaluate("current===null && visibleFiles[0].status===1 && !visibleFiles[0].seen")
+        if failure == "NotSupportedError":
+            loc("#recover").click()
+            expect(loc("#panel")).to_contain_text("파일 정보")
+        press("close")
     open_paused("wide")
+    page.evaluate("seekTo(0)")
+    assert page.evaluate("current.position===0 && current.status===2 && state[current.id].status===2")
     # A hold while paused should neither start playback nor trigger a side tap.
     paused_at = page.evaluate("video.currentTime")
     touch("touchStart", (90, 175))
@@ -196,6 +215,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     page.wait_for_function("video.currentTime>0 && video.readyState>=2")
     page.evaluate("seekTo(video.duration-.35)")
     page.wait_for_function("index===1 && current.id===playlist[1] && !paused && video.currentTime>0 && video.currentTime<3")
+    assert page.evaluate("state[playlist[0]].status===3 && state[playlist[0]].position===0")
     press("exit")
     press("settings")
     press("catalog")
@@ -205,12 +225,26 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     page.wait_for_function("video.currentTime>0 && video.readyState>=2")
     page.evaluate("seekTo(video.duration-.35)")
     page.wait_for_function("video.ended && paused && current.position===0")
-    assert page.evaluate("index===0 && current.id===playlist[0]")
+    assert page.evaluate("index===0 && current.id===playlist[0] && state[current.id].status===3")
     page.evaluate("seekTo(6)")
+    assert page.evaluate("state[current.id].position===6 && state[current.id].status===2")
     press("exit")
     loc(".card .entry").first.tap()
-    page.wait_for_function("!paused && video.currentTime>=6")
+    page.wait_for_function("started && !paused && video.currentTime>=6")
     expect(loc("#shade")).to_be_hidden()
+    # Retry at the last real playhead. A failed restart must leave that progress untouched
+    # while retrying from the requested start (zero).
+    page.evaluate("video.currentTime=12;playbackError(new DOMException('','NotReadableError'))")
+    loc("#recover").click()
+    page.wait_for_function("started && !paused && video.currentTime>=12")
+    page.evaluate("""exitPlayer();
+        video.play=()=>Promise.reject(new DOMException('','NotReadableError'));
+        playVideo(visibleFiles[0],true,0);
+        delete video.play;""")
+    expect(loc("#recover")).to_have_text("다시 시도")
+    assert page.evaluate("visibleFiles[0].position>=12 && visibleFiles[0].status===2")
+    loc("#recover").click()
+    page.wait_for_function("!paused && video.currentTime>0 && video.currentTime<3")
     assert not errors, errors
     browser.close()
 server.shutdown()

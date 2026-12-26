@@ -6,6 +6,7 @@ let probeFrame,frameTimer,minuteTimer,browserBattery;
 const meter=$('#levelMeter'),fast=$('#fast'),unlock=$('#unlock');
 let touchLocked=false,unlockTimer,meterTimer,holdTimer,boosting=false,brightness=1;
 let current=null, paused=true, muted=false, speed=1, timer, dragging=false, full=false;
+let playhead=0, requestedPosition=0, started=false, completed=false, checkpointTimer, trackSerial=0;
 let playlist=[], index=-1, gesture=null, pendingTap=null, feedbackTimer;
 const pointers=new Map();
 let pinch=null;
@@ -130,21 +131,33 @@ function updateClock(seconds) {
   seek.value=seconds;
   seek.style.setProperty('--played',(+seek.value/+seek.max*100)+'%');
 }
+// A requested start, a metadata event and a scrub preview are not proof of playback.
+// Use a separate playhead until the browser starts or the service reports history.
+function checkpoint(newStart=false) {
+  if(serviceHistory || !current || !started)return;
+  const position=completed?0:android || video.error?playhead:video.currentTime;
+  const status=completed?COMPLETED:WATCHING;
+  if(!Number.isFinite(position) || (!newStart && current.position===position && current.status===status))return;
+  Object.assign(current,{position,status,seen:Date.now()});
+  save(current);
+}
 function tick(position,duration,stopped,ended=false,id) {
   if(!current || (id && id!==current.id))return;
   if(stopped && boosting)endHold();
   if(duration>0 && isFinite(duration)) current.duration=duration;
-  if(!dragging){
-    current.position=ended?0:position;
-    updateClock(ended?duration:position);
-    if(ended || stopped!==paused || Math.floor(position)!==current.lastSave){
-      current.lastSave=Math.floor(position);save(current);
-    }
+  playhead=position;
+  if(!dragging)updateClock(ended?duration:position);
+  if(android && !serviceHistory) {
+    // Compatibility with older hosts that only send playback ticks.
+    if(!stopped && !ended)started=true;
+    if(started)completed=ended;
+    checkpoint();
   }
   if(paused!==stopped){paused=stopped;syncButtons();reveal()}
 }
-function playVideo(v,resume=false,position=v?.position||0) {
+function playVideo(v,resume=false,position=resumePosition(v)) {
   if(!v)return;
+  if(v.status===COMPLETED || (v.duration && position>=v.duration))position=0;
   // Freeze the order before play date, progress or favorites can change it.
   const files=visibleFiles.includes(v)?visibleFiles:videos.filter(listed).sort(compare);
   playlist=files.map(item=>item.id);
@@ -175,10 +188,13 @@ function nativeOptions(id,prev,next,rate,active) {
 }
 function displayTrack(v,position) {
   cancelGesture();
-  if(current)save(current);
+  if(current)checkpoint();
   else full=rotationLocked=false;
-  current=v;v.seen=Date.now();v.position=position;
-  delete v.lastSave;
+  clearInterval(checkpointTimer);
+  trackSerial++;
+  started=completed=false;
+  current=v;
+  requestedPosition=playhead=position;
   paused=true;
   document.body.classList.add('playing');
   player.hidden=false;
@@ -192,7 +208,7 @@ function displayTrack(v,position) {
   }).catch(()=>{});
   openDisplay(v.id);
   $('.top b').textContent=v.name;
-  updateClock(v.position||0);syncButtons();reveal();
+  updateClock(playhead);syncButtons();reveal();
 }
 function openTrack(next,position=0) {
   const v=byId(playlist[next]);
@@ -204,15 +220,47 @@ function openTrack(next,position=0) {
   video.src=v.src;
   video.muted=muted;
   video.playbackRate=speed;
-  video.currentTime=v.position||0;
-  video.play().catch(e=>{if(e.name!=='AbortError' && current===v)playbackError()});
+  video.currentTime=position;
+  playBrowser();
 }
-function playbackError() {
-  exitPlayer(); toast('이 동영상을 재생할 수 없습니다');
+function playBrowser() {
+  const session=trackSerial;
+  video.play().catch(e=>{
+    if(session===trackSerial && e.name!=='AbortError')playbackError(video.error || e);
+  });
+}
+function playbackError(error) {
+  if(!current || android)return;
+  const item=current;
+  exitPlayer();
+  const position=started?item.position:requestedPosition;
+  showMediaError(error,item,()=>playVideo(item,true,position));
+}
+function showMediaError(error,file,retry) {
+  let text='동영상을 재생할 수 없습니다.',label='다시 시도',action=retry;
+  if(['NotAllowedError','SecurityError'].includes(error?.name)) {
+    text='파일을 열 수 없습니다. 접근 권한을 확인해 주세요.';
+    label='파일 다시 선택';
+    action=()=>$('#file').click();
+  } else if(error?.name==='NotSupportedError' || error?.code===4 || error?.code===3) {
+    // Browsers can also report a missing source or damaged data as a format error.
+    text='파일이나 형식을 확인해 주세요.';
+    label='파일 정보';
+    action=()=>showFileInfo(file);
+  } else if(error?.name==='NotReadableError' || error?.code===2) {
+    text='동영상 데이터를 읽지 못했습니다.';
+  }
+  dialog('재생 오류',`<p>${escapeHtml(file.name)}<br>${text}</p>
+    <div class="confirm"><button data-action="close">닫기</button>
+    <button class="primary" id="recover">${label}</button></div>`);
+  $('#recover').onclick=()=>{hidePanel();action()};
 }
 function exitPlayer(stoppedByAndroid=false) {
   if(!current)return;
   cancelGesture();
+  checkpoint();
+  clearInterval(checkpointTimer);
+  trackSerial++;
   touchLockChanged(current.id,false);
   brightness=1;video.style.filter='';
   if(android) {if(!stoppedByAndroid)android.control('stop',0)}
@@ -222,7 +270,7 @@ function exitPlayer(stoppedByAndroid=false) {
     if(document.fullscreenElement)document.exitFullscreen();
     video.pause();video.removeAttribute('src');video.load();
   }
-  save(current);current=null;playlist=[];index=-1;
+  current=null;playlist=[];index=-1;
   clearTimeout(timer);clearTimeout(minuteTimer);hero=0;
   if(browserBattery){browserBattery.onlevelchange=null;browserBattery=null}
   document.body.classList.remove('playing');player.hidden=true; render();
@@ -254,7 +302,7 @@ function playerAction(action) {
   if(action==='resetZoom')return resetFrame();
   if(action==='toggle') {
     if(android) android.control(paused?'resume':'pause',0);
-    else if(paused) video.play().catch(()=>playbackError()); else video.pause();
+    else if(paused) playBrowser(); else video.pause();
   }
   if(action==='heart') toggleFavorite(current);
   if(action==='mute'){
@@ -288,8 +336,13 @@ function bounded(seconds) {
 }
 function seekTo(seconds) {
   const target=bounded(seconds);
-  current.position=target;updateClock(target);
-  if(android) android.control('seek',Math.round(target*1000)); else video.currentTime=target;
+  playhead=target;updateClock(target);
+  if(android) android.control('seek',Math.round(target*1000));
+  else {
+    video.currentTime=target;
+    completed=false;
+    checkpoint();
+  }
   reveal();
 }
 function clearScene() {
@@ -349,13 +402,13 @@ seek.onpointerdown=()=>{dragging=true;reveal()};
 seek.oninput=()=>{
   dragging=true;
   updateClock(+seek.value);
-  feedback(+seek.value,current.position,true);
+  feedback(+seek.value,playhead,true);
   reveal();
 };
 function commitSeek() {
   if(!dragging || !current || touchLocked)return;
   dragging=false;
-  feedback(+seek.value,current.position);
+  feedback(+seek.value,playhead);
   seekTo(+seek.value);
 }
 seek.onchange=seek.onpointerup=commitSeek;
@@ -373,7 +426,7 @@ function cancelGesture() {
   clearTap();
   clearScene();
   const seeking=dragging;
-  if(seeking && current)updateClock(current.position);
+  if(seeking && current)updateClock(playhead);
   dragging=false;
   gesture=null;
   if(seeking && current)reveal();
@@ -521,12 +574,34 @@ document.addEventListener('visibilitychange',()=>{
   if(android || !current || document.pictureInPictureElement===video)return;
   if(document.hidden && !prefs.backgroundAudio)video.pause();
 });
-for(const e of ['timeupdate','play','pause','ended','loadedmetadata']){
-  video.addEventListener(e,()=>tick(video.currentTime,video.duration,video.paused,video.ended));
+if(!android) {
+  for(const e of ['timeupdate','play','playing','pause','ended','loadedmetadata','seeked']){
+    video.addEventListener(e,()=>tick(video.currentTime,video.duration,video.paused,video.ended));
+  }
+  video.addEventListener('playing',()=>{
+    if(!current || video.paused || video.readyState<2)return;
+    const first=!started || completed;
+    started=true;
+    completed=false;
+    if(first)checkpoint(true);
+    clearInterval(checkpointTimer);
+    checkpointTimer=setInterval(()=>checkpoint(),5000);
+  });
+  video.addEventListener('pause',()=>{
+    if(!video.paused)return;
+    clearInterval(checkpointTimer);
+    checkpoint();
+  });
+  video.addEventListener('ended',()=>{
+    if(!current || !started || !video.ended || video.error)return;
+    completed=true;
+    clearInterval(checkpointTimer);
+    checkpoint();
+    if(prefs.autoNext!==false)openTrack(index+1);
+  });
+  video.addEventListener('error',()=>{if(current && video.error)playbackError(video.error)});
+  window.addEventListener('pagehide',()=>checkpoint());
 }
-video.addEventListener('ended',()=>{
-  if(!android && current && prefs.autoNext!==false)openTrack(index+1);
-});
 document.onkeydown=e=>{
   if(e.key==='Escape')return back();
   if(touchLocked){
@@ -543,35 +618,46 @@ document.onkeydown=e=>{
 };
 async function importFile(f) {
   const id='file'+f.size+'-'+f.lastModified+'-'+Array.from(f.name).reduce((a,c)=>(31*a+c.codePointAt(0))>>>0,0);
-  if(byId(id))return byId(id);
+  const previous=byId(id);
   const src=URL.createObjectURL(f), probe=document.createElement('video');
   probe.muted=true;probe.playsInline=true;
   try{
     await new Promise((resolve,reject)=>{
       const timeout=setTimeout(reject,10000);
       probe.onloadeddata=()=>{clearTimeout(timeout);resolve()};
-      probe.onerror=()=>{clearTimeout(timeout);reject()};
+      probe.onerror=()=>{clearTimeout(timeout);reject(probe.error)};
       probe.src=src;
     });
-    if(!probe.videoWidth)throw Error();
+    if(!probe.videoWidth)throw new DOMException('','NotSupportedError');
+    if(previous) {
+      URL.revokeObjectURL(previous.src);
+      previous.src=src;
+      return previous;
+    }
     const c=document.createElement('canvas');
     c.width=Math.min(1280,probe.videoWidth);c.height=c.width*probe.videoHeight/probe.videoWidth;
     c.getContext('2d').drawImage(probe,0,0,c.width,c.height);
-    const item={id,src,thumb:c.toDataURL('image/jpeg',.86),name:f.name,duration:probe.duration,size:f.size,modified:f.lastModified,width:probe.videoWidth,height:probe.videoHeight,mime:f.type,folder:'불러온 파일',path:'불러온 파일/',...state[id]};
+    const item=indexVideo({id,src,thumb:c.toDataURL('image/jpeg',.86),name:f.name,duration:probe.duration,size:f.size,modified:f.lastModified,width:probe.videoWidth,height:probe.videoHeight,mime:f.type,folder:'불러온 파일',path:'불러온 파일/'});
     videos.unshift(item);
-    videoIndex.set(item.id,item);
     return item;
-  }catch{URL.revokeObjectURL(src);toast('재생 가능한 동영상을 선택해 주세요')}
+  }catch(error){
+    URL.revokeObjectURL(src);
+    showMediaError(error,f,()=>importFiles([f]));
+  }
 }
-$('#file').onchange=async e=>{
-  const files=[...e.target.files];e.target.value='';
+async function importFiles(files) {
   const added=[];
   for(const f of files){const v=await importFile(f);if(v)added.push(v)}
   navigate(1);
-  if(added.length===1)playVideo(added[0]);
+  if(added.length===1 && $('#shade').hidden)playVideo(added[0]);
+}
+$('#file').onchange=e=>{
+  const files=[...e.target.files];e.target.value='';
+  importFiles(files);
 };
 render();
 if(android){
+  loadHistory();
   document.body.classList.add('native');video.hidden=true;
   const refresh=$('.actions [data-action=open]');
   refresh.dataset.action='refresh';

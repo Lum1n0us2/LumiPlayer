@@ -6,7 +6,7 @@ const sorts = [
   ['크기','HardDrive','작은 순','큰 순',v=>v.size],
   ['길이','Timer','짧은 순','긴 순',v=>v.duration],
   ['재생일','History','오래된 순','최근 재생순',v=>v.seen],
-  ['재생 상태','CirclePlay','미재생 먼저','완료 먼저',v=>!v.seen?1:v.position>0?2:3],
+  ['재생 상태','CirclePlay','미재생 먼저','완료 먼저',v=>v.status],
   ['해상도','Monitor','낮은 순','높은 순',v=>v.width*v.height],
   ['경로','Route','가나다순','역순',v=>v.path],
   ['프레임률','Gauge','낮은 순','높은 순',v=>v.fps],
@@ -60,9 +60,10 @@ function browse(items) {
     g.size+=v.size||0;
     g.duration+=v.duration||0;
     g.modified=Math.max(g.modified||0,v.modified||0);
-    if((v.seen||0)>(g.seen||0)) {
+    if(v.seen>g.seen || (v.seen===g.seen && v.status>g.status)) {
       g.seen=v.seen;
       g.position=v.position;
+      g.status=v.status;
     }
   }
   return {files,groups:[...groups.values()].sort(compare)};
@@ -76,10 +77,12 @@ function folderCard(group) {
 }
 function metadata(v) {
   const overlay=display.thumb && display.overlay;
+  const status=['','미재생','시청 중','완료'][v.status];
   const parts={modified:date(v.modified),size:size(v.size),length:!overlay && v.duration?time(v.duration):'',
-    resolution:resolution(v),fps:frameRate(v),seen:v.seen?'재생 '+date(v.seen):'미재생',path:v.path};
-  return Object.entries(parts).filter(([k,value])=>display[k] && value)
+    resolution:resolution(v),fps:frameRate(v),seen:v.seen?'재생 '+date(v.seen):sort===5?'':status,path:v.path};
+  const shown=Object.entries(parts).filter(([k,value])=>display[k] && value)
     .map(([,text])=>`<span>${escapeHtml(text)}</span>`).join('');
+  return sort===5?`<span>${status}</span>`+shown:shown;
 }
 
 let draft;

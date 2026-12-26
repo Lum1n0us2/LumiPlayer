@@ -34,7 +34,11 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.ExoTimeoutException;
 import androidx.media3.exoplayer.PlayerMessage;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 
+import java.io.FileNotFoundException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** One player for the activity and audio-only playback. All callbacks run on the main thread. */
@@ -43,6 +47,7 @@ public final class PlaybackService extends Service {
     interface Listener {
         boolean screenVisible();
         void track(VideoLibrary.Target item,int start);
+        void historyChanged(String id);
         void changed();
         void timerExpired();
         void close(boolean failed);
@@ -57,7 +62,10 @@ public final class PlaybackService extends Service {
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build();
     private final AudioFocusRequest focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(attributes).setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener(change->{if(change<0)pause();}).build();
+            .setOnAudioFocusChangeListener(this::focusChanged,main).build();
+    private final AudioInterruption interruption=new AudioInterruption();
+    private final PlaybackProgress progress=new PlaybackProgress();
+    private final Runnable checkpoint=this::checkpoint;
     private final BroadcastReceiver headphones=new BroadcastReceiver() {
         @Override public void onReceive(Context context,Intent intent) {
             if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()))pause();
@@ -70,6 +78,8 @@ public final class PlaybackService extends Service {
     private SharedPreferences options;
     private VideoLibrary library;
     private PlaybackQueue queue;
+    private List<String> order=Collections.emptyList();
+    private Throwable failure;
     private int startPosition;
     private int pointA=-1,pointB=-1;
     private PlayerMessage atB;
@@ -88,6 +98,9 @@ public final class PlaybackService extends Service {
     @Override public IBinder onBind(Intent intent) {return new LocalBinder();}
     void observe(Listener callback) {listener=callback;}
     String id() {return id;}
+    Throwable failure() {return failure;}
+    List<String> activeOrder() {return new ArrayList<>(order);}
+    int retryPosition() {return progress.started()?PlaybackHistory.position(options,id):startPosition;}
     boolean ready() {return prepared;}
     boolean ended() {return ended;}
     boolean playing() {return prepared && !ended && player.getPlayWhenReady();}
@@ -103,7 +116,11 @@ public final class PlaybackService extends Service {
 
     void open(VideoLibrary source,List<String> order,String key,int start) {
         release();
+        failure=null;
+        id=key;
+        startPosition=start;
         library=source;
+        this.order=order;
         queue=new PlaybackQueue(order,key,options.getBoolean("autoNext",true));
         background=options.getBoolean("backgroundAudio",false);
         muted=false;
@@ -114,7 +131,29 @@ public final class PlaybackService extends Service {
             // The service owns audio focus, including mute and headphone disconnects.
             mp.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),false);
+            mp.addAnalyticsListener(new AnalyticsListener() {
+                @Override public void onAudioPositionAdvancing(EventTime eventTime,long playoutStartSystemTimeMs) {
+                    // A background playlist can start a track with no video surface attached.
+                    if(mp!=player || !hasAudio || muted)return;
+                    if(!mp.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO)
+                            || (foreground && (listener==null || !listener.screenVisible())))
+                        outputStarted();
+                }
+            });
             mp.addListener(new Player.Listener() {
+                @Override public void onRenderedFirstFrame() {
+                    if(mp==player)outputStarted();
+                }
+                @Override public void onIsPlayingChanged(boolean playing) {
+                    if(mp!=player)return;
+                    if(playing && mp.isPlaying()) {
+                        progress.observe(true,false);
+                        checkpoint();
+                    } else {
+                        main.removeCallbacks(checkpoint);
+                        if(mp.getPlaybackState()==Player.STATE_BUFFERING)savePosition();
+                    }
+                }
                 @Override public void onVideoSizeChanged(VideoSize size) {
                     if(mp==player && listener!=null)listener.changed();
                 }
@@ -154,38 +193,67 @@ public final class PlaybackService extends Service {
                             mp.prepare();
                             return;
                         }
-                        prepared=false;
-                        close(true);
+                        fail(error);
                     });
                 }
             });
             load(start);
-        } catch(RuntimeException e) {close(true);}
+        } catch(RuntimeException e) {fail(e);}
     }
 
     private void load(int start) {
-        String next=queue.current();
-        VideoLibrary.Target item=library.target(next);
-        if(item==null || item.uri==null) {close(true);return;}
+        main.removeCallbacks(checkpoint);
+        if(interrupted())abandonFocus();
+        progress.reset();
+        prepared=ended=boosting=hasAudio=false;
+        id=queue.current();
+        startPosition=start;
+        VideoLibrary.Target item=library.target(id);
+        if(item==null || item.playbackUri==null) {fail(new FileNotFoundException());return;}
+        try {prepare(item,start);}
+        catch(RuntimeException error) {fail(error);}
+    }
+
+    private void prepare(VideoLibrary.Target item,int start) {
         clearLoop();
-        id=next;
         title=item.name;
         speed=options.getFloat("speed:"+id,1f);
-        prepared=ended=boosting=hasAudio=false;
         startWhenReady=true;
-        startPosition=start;
         player.pause();
         renderers.durationUs=renderers.delayUs=0;
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT,false)
                 .setPreferredTextLanguage("ko").setSelectUndeterminedTextLanguage(true).build());
-        player.setMediaItem(MediaItem.fromUri(item.uri));
+        player.setMediaItem(MediaItem.fromUri(item.playbackUri));
         if(listener!=null)listener.track(item,start);
         player.prepare();
     }
 
+    private void fail(Throwable error) {
+        savePosition();
+        main.removeCallbacks(checkpoint);
+        prepared=false;
+        failure=error;
+        close(true);
+    }
+
+    private void outputStarted() {
+        if(progress.observe(player.isPlaying(),true))checkpoint();
+    }
+
+    private void checkpoint() {
+        main.removeCallbacks(checkpoint);
+        if(!prepared || !progress.started() || !player.isPlaying())return;
+        long deadline=SystemClock.uptimeMillis()+PlaybackProgress.interval(appliedSpeed);
+        savePosition();
+        main.postAtTime(checkpoint,deadline);
+    }
+
     private void savePosition() {
-        if(prepared)options.edit().putInt("position:"+id,ended?0:position()).apply();
+        if(!prepared)return;
+        int saved=progress.checkpoint(position(),ended);
+        if(saved>=0 && PlaybackHistory.save(options,id,saved,ended) && listener!=null)
+            listener.historyChanged(id);
     }
 
     void move(int direction) {
@@ -195,10 +263,15 @@ public final class PlaybackService extends Service {
     }
 
     private void finishTrack() {
+        // Empty streams can end without a decoder error. Never complete or advance them.
+        if(!progress.started()) {
+            fail(new PlaybackException("No playback output",null,PlaybackException.ERROR_CODE_UNSPECIFIED));
+            return;
+        }
         boolean advance=player.getPlayWhenReady() && !checkTimer();
         String next=advance && pointB<0?queue.afterEnd():null;
         if(advance && (pointB>=0 || id.equals(next))) {
-            player.seekTo(pointB>=0?pointA:0);
+            seek(pointB>=0?pointA:0);
             return;
         }
         ended=true;
@@ -232,7 +305,7 @@ public final class PlaybackService extends Service {
         pointB=position();
         // Media time follows playback speed and buffering, including background playback.
         PlayerMessage message=player.createMessage((type,payload)->{
-            if(payload==atB && playing() && position()>=pointB)player.seekTo(pointA);
+            if(payload==atB && playing() && position()>=pointB)seek(pointA);
         });
         atB=message;
         message.setLooper(Looper.getMainLooper()).setPosition(pointB).setPayload(message)
@@ -254,7 +327,6 @@ public final class PlaybackService extends Service {
         main.removeCallbacks(sleep);
         sleepAt=0;
         pause();
-        savePosition();
         leaveForeground();
         if(listener!=null)listener.timerExpired();
         return true;
@@ -272,32 +344,44 @@ public final class PlaybackService extends Service {
 
     void play() {
         if(!prepared || checkTimer())return;
-        if(pointB>=0 && (ended || position()>=pointB))seek(pointA);
-        else if(ended)seek(0);
+        if(interrupted()) {
+            // A second press while paused for a call cancels the pending restart.
+            pause();
+            Toast.makeText(this,"오디오 중단 후 자동 재개를 취소했습니다",Toast.LENGTH_SHORT).show();
+            return;
+        }
         if(background && hasAudio && !muted && !foreground)enterForeground();
         if(hasAudio && !muted && !requestFocus()) {
             Toast.makeText(this,"다른 앱에서 오디오를 사용 중입니다",Toast.LENGTH_SHORT).show();
             changed();
             return;
         }
+        // A failed replay must not overwrite a previously confirmed completion.
+        if(ended)progress.reset();
+        if(pointB>=0 && (ended || position()>=pointB))seek(pointA);
+        else if(ended)seek(0);
         player.play();
         applySpeed(boosting?2f:speed);
         changed();
     }
-    void pause() {
+    void pause() {pause(false);}
+
+    private void pause(boolean waitingForFocus) {
         startWhenReady=false;
         boosting=false;
         if(playing())player.pause();
         savePosition();
-        abandonFocus();
+        if(!waitingForFocus)abandonFocus();
         changed();
     }
     void seek(int value) {
         if(!prepared)return;
         int target=Math.max(0,Math.min(value,duration()));
         if(pointB>=0 && (target<pointA || target>=pointB))clearLoop();
+        if(!progress.started())startPosition=target;
         player.seekTo(target);
         ended=false;
+        savePosition();
         changed();
     }
     void mute(boolean silent) {
@@ -334,12 +418,35 @@ public final class PlaybackService extends Service {
         try {
             player.setPlaybackSpeed(value);
             appliedSpeed=value;
+            checkpoint();
             return true;
         } catch(IllegalArgumentException | IllegalStateException e) {
             Toast.makeText(this,"이 파일에서는 재생 속도를 변경할 수 없습니다",Toast.LENGTH_SHORT).show();
             return false;
         }
     }
+    boolean interrupted() {return interruption.pending();}
+
+    private void focusChanged(int change) {
+        if(!focused)return;
+        if(change<0) {
+            boolean temporary=change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                    || change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
+            // Keep the focus request and unplug receiver only while waiting for focus to return.
+            pause(interruption.lost(temporary,options.getBoolean("resumeAfterInterruption",false),playing()));
+        } else if(change==AudioManager.AUDIOFOCUS_GAIN) {
+            interruption.gained();
+            resumeIfFocused();
+        }
+    }
+
+    void resumeIfFocused() {
+        if(!interrupted())return;
+        if(!options.getBoolean("resumeAfterInterruption",false)) {pause();return;}
+        if(interruption.resume(prepared && !ended && (foreground || (listener!=null && listener.screenVisible()))))
+            play();
+    }
+
     private boolean requestFocus() {
         if(focused)return true;
         AudioManager manager=getSystemService(AudioManager.class);
@@ -351,6 +458,7 @@ public final class PlaybackService extends Service {
         return true;
     }
     private void abandonFocus() {
+        interruption.cancel();
         if(!focused)return;
         focused=false;
         getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
@@ -450,11 +558,15 @@ public final class PlaybackService extends Service {
     }
     void release() {
         savePosition();
+        main.removeCallbacks(checkpoint);
+        progress.reset();
         clearLoop();
         main.removeCallbacks(sleep);
         sleepAt=0;
         library=null;
         queue=null;
+        order=Collections.emptyList();
+        startPosition=0;
         abandonFocus();
         leaveForeground();
         ExoPlayer old=player;

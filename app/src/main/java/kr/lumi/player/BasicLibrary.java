@@ -62,6 +62,7 @@ final class BasicLibrary extends LinearLayout {
     private final VideoLibrary library;
     private final Executor executor;
     private final ArrayList<JSONObject> rows=new ArrayList<>();
+    private final Map<String,FolderAnchor> parentAnchors=new HashMap<>();
     private static final String[] KEYS={"수정일","제목","크기","길이","재생일","재생 상태","해상도","경로","프레임률","파일 형식"};
     private final RuleBasedCollator collator=(RuleBasedCollator)Collator.getInstance(Locale.KOREAN);
     private final SharedPreferences options;
@@ -208,8 +209,33 @@ final class BasicLibrary extends LinearLayout {
             populate();
         }
     }
+    private FolderAnchor anchor() {
+        int first=list.getFirstVisiblePosition();
+        View row=list.getChildAt(0);
+        if(row==null || first<0 || first>=rows.size())return null;
+        return new FolderAnchor(rows,this::key,first,row.getTop()-list.getListPaddingTop());
+    }
+    private void restore(FolderAnchor anchor) {
+        int index=anchor.locate(rows,this::key);
+        if(index>=0)list.setSelectionFromTop(index,anchor.top);
+    }
+    private void refreshRows() {
+        FolderAnchor current=anchor();
+        String path=directory;
+        populate();
+        if(current!=null && path.equals(directory))restore(current);
+    }
+    private String parent() {
+        return directory.substring(0,directory.lastIndexOf('/',directory.length()-2)+1);
+    }
     private void open(boolean groups,String path) {
         if(search.getVisibility()==VISIBLE)toggleSearch();
+        if(groups && folderMode && path.startsWith(directory) && !path.equals(directory)) {
+            FolderAnchor current=anchor();
+            if(current!=null)parentAnchors.put(directory,current);
+        }
+        FolderAnchor saved=groups?parentAnchors.remove(path):null;
+        parentAnchors.keySet().removeIf(p->!groups || !path.startsWith(p));
         boolean wasRates=needsRates();
         folderMode=groups;
         directory=path;
@@ -219,7 +245,10 @@ final class BasicLibrary extends LinearLayout {
         if(wasRates || needsRates())setRates.accept(needsRates(),directory);
         select(null);
         populate();
-        list.setSelection(0);
+        if(path.equals(directory)) {
+            if(saved!=null)restore(saved);
+            else listToTop();
+        }
     }
 
     boolean back() {
@@ -228,7 +257,7 @@ final class BasicLibrary extends LinearLayout {
         }
         else if(selected!=null)select(null);
         else if(search.getVisibility()==VISIBLE)toggleSearch();
-        else if(!directory.isEmpty())open(true,directory.substring(0,directory.lastIndexOf('/',directory.length()-2)+1));
+        else if(!directory.isEmpty())open(true,parent());
         else if(!folderMode)open(true,"");
         else return false;
         return true;
@@ -280,7 +309,7 @@ final class BasicLibrary extends LinearLayout {
             } catch(org.json.JSONException e) {throw new IllegalStateException(e);}
         }
         rows.addAll(groups.values());
-        if(query.isEmpty() && rows.isEmpty() && !directory.isEmpty()) {open(true,"");return;}
+        if(query.isEmpty() && rows.isEmpty() && !directory.isEmpty()) {open(true,parent());return;}
         if(selected!=null && rows.stream().noneMatch(v->key(v).equals(selected)))select(null);
         folders.setTextColor(folderMode?accent:muted);
         videos.setTextColor(folderMode?muted:accent);
@@ -295,7 +324,7 @@ final class BasicLibrary extends LinearLayout {
     void show(JSONArray data,String mode) {
         names.clear();
         all=data;
-        populate();
+        refreshRows();
         boolean denied=mode.equals("denied");
         empty.setText(denied?"동영상을 보려면 접근을 허용해 주세요":mode.equals("error")?
                 "동영상을 불러올 수 없습니다":"동영상이 없습니다");
@@ -336,7 +365,7 @@ final class BasicLibrary extends LinearLayout {
             owner.thumbnailInfo(false);
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 1.0.1 (v15)",null,null);
+            addSetting("버전 기록","LumiPlayer 1.0.2 (v16)",null,null);
         } else {
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
             addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
@@ -347,6 +376,8 @@ final class BasicLibrary extends LinearLayout {
                     "autoNext",options.getBoolean("autoNext",true));
             addCheck("백그라운드 오디오 재생","다른 앱을 사용하거나 화면을 꺼도 소리만 계속 재생합니다.",
                     "backgroundAudio",options.getBoolean("backgroundAudio",false));
+            addCheck("오디오 중단 후 자동 재개","전화 등으로 잠시 멈춘 영상만 중단이 끝나면 다시 재생합니다.",
+                    "resumeAfterInterruption",options.getBoolean("resumeAfterInterruption",false));
         }
     }
 
@@ -483,12 +514,14 @@ final class BasicLibrary extends LinearLayout {
     static void updateOptions(SharedPreferences options,boolean clear) {
         SharedPreferences.Editor edit=options.edit();
         if(clear) {
+            // A later WebView upgrade must not import history that was cleared here.
+            edit.putBoolean("webHistoryImported",true);
             for(String key:options.getAll().keySet())
                 if(key.startsWith("seen:") || key.startsWith("status:") || key.startsWith("position:"))edit.remove(key);
         } else {
             for(String key:options.getAll().keySet())
                 if(key.startsWith("aspect:") || key.startsWith("caption:") || key.startsWith("speed:") || key.startsWith("folderSort:"))edit.remove(key);
-            edit.remove("autoResume").remove("autoNext").remove("hideDelay");
+            edit.remove("autoResume").remove("autoNext").remove("hideDelay").remove("resumeAfterInterruption");
             edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");
         }
         edit.apply();
@@ -504,7 +537,7 @@ final class BasicLibrary extends LinearLayout {
         edit.apply();
     }
 
-    // Take a snapshot before markPlayed can reorder rows by play date or status.
+    // Snapshot the queue before the service updates playback history.
     ArrayList<String> playbackOrder(String id) {
         ArrayList<String> result=new ArrayList<>();
         for(JSONObject row:rows)if(!row.has("group"))result.add(row.optString("id"));
@@ -516,10 +549,8 @@ final class BasicLibrary extends LinearLayout {
     }
 
     boolean needsRates() {return sort==8;}
-    void markPlayed(String id,boolean complete) {
-        options.edit().putLong("seen:"+id,System.currentTimeMillis())
-                .putInt("status:"+id,complete?3:2).apply();
-        if(sort==4 || sort==5)populate();
+    void historyChanged() {
+        if(sort==4 || sort==5)refreshRows();
     }
 
     private void chooseSort() {
@@ -556,7 +587,7 @@ final class BasicLibrary extends LinearLayout {
             case 2:return v.optLong("size");
             case 3:return v.optDouble("duration",0);
             case 4:return options.getLong("seen:"+v.optString("id"),0);
-            case 5:return options.getInt("status:"+v.optString("id"),1);
+            case 5:return PlaybackHistory.status(options,v.optString("id"));
             case 6:return (long)v.optInt("width")*v.optInt("height");
             case 8:return v.optInt("fps");
             default:return v.optLong("modified");
@@ -566,8 +597,12 @@ final class BasicLibrary extends LinearLayout {
     // Folder status follows its most recently played file. Resolution, FPS and type
     // use the first matching file in the requested order, with missing values last.
     private boolean preferForFolder(JSONObject item,JSONObject shown) {
-        if(sort==4 || sort==5)return options.getLong("seen:"+item.optString("id"),0)>
-                options.getLong("seen:"+shown.optString("id"),0);
+        if(sort==4 || sort==5) {
+            long seen=options.getLong("seen:"+item.optString("id"),0);
+            long current=options.getLong("seen:"+shown.optString("id"),0);
+            // Some imported positions have no playback timestamp.
+            return seen>current || (sort==5 && seen==current && value(item)>value(shown));
+        }
         if(sort==9) {
             int cmp=collator.compare(label(item),label(shown));
             return ascending?cmp<0:cmp>0;
@@ -646,8 +681,16 @@ final class BasicLibrary extends LinearLayout {
             int seconds=item.optInt("duration");
             String folder=item.optString("folder");
             if(item.has("group"))detail.setText(getResources().getString(R.string.folder_videos,item.optInt("count")));
-            else detail.setText(seconds>0?getResources().getString(R.string.folder_duration,
-                    folder,seconds/60,seconds%60):folder);
+            else {
+                String info=seconds>0?getResources().getString(R.string.folder_duration,
+                        folder,seconds/60,seconds%60):folder;
+                if(sort==5) {
+                    int state=PlaybackHistory.status(options,id);
+                    String status=state==PlaybackHistory.COMPLETE?"완료":state==PlaybackHistory.IN_PROGRESS?"시청 중":"미재생";
+                    info=info.isEmpty()?status:status+" · "+info;
+                }
+                detail.setText(info);
+            }
             String version=library.version(id);
             if(version!=null && version.equals(request))return;
             request=version;

@@ -57,9 +57,59 @@ for(const id of Object.keys(state))if(!record(state[id]))delete state[id];
 let videos=[], visibleFiles=[], tab=0, folder=null, hero=0, sort=prefs.sort||0, list=!!prefs.list;
 let ascending=prefs.ascending??(sort===1), display={...defaults,...prefs.display};
 let permission='loading', menuVideo, lastFocus, toastTimer;
+const UNPLAYED=1,WATCHING=2,COMPLETED=3;
+const serviceHistory=android?.readHistory?new Map():null;
+function historyEntry(v) {
+  const position=Number.isFinite(v.position) && v.position>0 && v.position*1000<=2147483647?v.position:0;
+  const seen=Number.isSafeInteger(v.seen) && v.seen>0?v.seen:0;
+  // Before 1.0.2 a zero position could mean an error, a rewind or a normal end.
+  const status=v.status===COMPLETED?COMPLETED:v.status===WATCHING || position?WATCHING:UNPLAYED;
+  return {position:status===COMPLETED?0:position,seen,status};
+}
+function resumePosition(v) {
+  return v?.status===WATCHING && (!v.duration || v.position<v.duration)?v.position:0;
+}
+function loadHistory() {
+  if(!serviceHistory)return;
+  const legacy=Object.create(null);
+  for(const [id,v] of Object.entries(state)) {
+    const entry=historyEntry(v);
+    if(entry.position || entry.seen || entry.status!==UNPLAYED)legacy[id]=entry;
+  }
+  let migrated=false;
+  if(Object.keys(legacy).length) {
+    try {migrated=android.importHistory?.(JSON.stringify(legacy))}
+    catch {toast('이전 재생 기록을 옮기지 못했습니다.')}
+  }
+  try {
+    const entries=JSON.parse(android.readHistory());
+    if(!record(entries))return;
+    for(const [id,v] of Object.entries(entries))if(record(v))serviceHistory.set(id,historyEntry(v));
+    // Only drop old progress once the service has persisted it. Keep favorites here.
+    if(migrated) {
+      for(const id of Object.keys(legacy)) {
+        if(state[id].favorite)state[id]={favorite:true};
+        else delete state[id];
+      }
+      writeLocal('video-state',state);
+    }
+  } catch {toast('이전 재생 기록을 불러오지 못했습니다.')}
+}
+function nativeHistory(id,position,seen,status) {
+  if(!serviceHistory)return;
+  const entry=historyEntry({position,seen,status});
+  serviceHistory.set(id,entry);
+  const v=byId(id);
+  if(v)Object.assign(v,entry);
+  if(current?.id===id && current!==v)Object.assign(current,entry);
+  if(v && !current){hero=0;render()}
+}
 function save(v) {
-  const {favorite,position,seen}=v;
-  state[v.id]={favorite,position,seen};
+  if(serviceHistory) {
+    // The native service alone checkpoints playback, including during background audio.
+    const item=state[v.id]??={};
+    item.favorite=v.favorite;
+  } else state[v.id]={favorite:v.favorite,...historyEntry(v)};
   writeLocal('video-state',state);
 }
 function applyTheme() {
@@ -83,13 +133,13 @@ function listed(v) {
   return !!prefs.showHidden || (!v.name.startsWith('.') && !/(^|\/)\./.test(v.path));
 }
 function checkFolder() {
-  if(folder&&!videos.some(v=>listed(v) && (prefs.flat?v.path===folder:v.path.startsWith(folder))))setFolder(null);
+  while(folder && !videos.some(v=>listed(v) && (prefs.flat?v.path===folder:v.path.startsWith(folder))))upFolder();
 }
 function renderHero() {
   const el=$('#banner');
   if(tab===2 || folder || !$('#searchBox').hidden){el.innerHTML='';return}
   const recent=[];
-  for(const v of videos)if(v.position>0 && ratio(v)<99 && listed(v)) {
+  for(const v of videos)if(resumePosition(v)>0 && listed(v)) {
     if(recent.length===5 && v.seen<=recent[4].seen)continue;
     recent.push(v);
     recent.sort((a,b)=>b.seen-a.seen);
@@ -147,6 +197,36 @@ function loadMore() {
   while(drawn<end)fragment.append(makeCard(cardAt(drawn++)));
   $('#items').append(fragment);
   updateMore();
+}
+// Each parent keeps its own anchor even when a child uses a different sort order.
+const folderViews=new Map();
+let pendingView;
+const orderedKeys=()=>displayedGroups.map(g=>g.path).concat(visibleFiles.map(v=>v.id));
+function rememberFolder() {
+  const nodes=$('#items').querySelectorAll('[data-folder],[data-id]');
+  const first=[...nodes].findIndex(el=>el.getBoundingClientRect().bottom>0);
+  if(first<0)return;
+  folderViews.set(folder,{keys:orderedKeys(),first,offset:nodes[first].getBoundingClientRect().top});
+}
+function upFolder() {
+  setFolder(prefs.flat?null:parentPath(folder));
+  pendingView=folderViews.get(folder) || {first:-1};
+  folderViews.delete(folder);
+}
+function restoreFolder() {
+  if(!pendingView || current || $('#library').hidden)return;
+  const {keys,first,offset}=pendingView;
+  pendingView=null;
+  if(first<0 || !drawn)return window.scrollTo(0,0);
+  const positions=new Map(orderedKeys().map((key,i)=>[key,i]));
+  let target=positions.get(keys[first]);
+  // Prefer the next surviving neighbor at equal distance. Indices alone drift after a rescan.
+  for(let d=1;target===undefined && d<keys.length;d++)
+    target=positions.get(keys[first+d]) ?? positions.get(keys[first-d]);
+  target??=Math.min(first,positions.size-1);
+  while(drawn<Math.min(target+pageSize,positions.size))loadMore();
+  const node=$('#items').querySelectorAll('[data-folder],[data-id]')[target];
+  window.scrollBy(0,node.getBoundingClientRect().top-offset);
 }
 function makeCard(html) {
   const template=document.createElement('template');
@@ -231,6 +311,7 @@ function render(refine=false) {
     box.insertAdjacentHTML('afterbegin',`<div class="accessNote">${label}<button data-action="grant">권한 변경</button></div>`);
   }
   syncSelection();
+  restoreFolder();
 }
 let libraryParts=[];
 function libraryPart(part,first) {
@@ -245,11 +326,13 @@ function takeLibraryParts() {
 function indexVideo(v) {
   v.path=v.path??v.folder+'/';
   searchNames.delete(v);
-  Object.assign(v,state[v.id]);
+  const saved=state[v.id];
+  if(saved?.favorite!==undefined)v.favorite=!!saved.favorite;
+  Object.assign(v,serviceHistory?.get(v.id) || historyEntry(saved || v));
   // Metadata can arrive after playback starts, before the next progress save.
   if(current?.id===v.id) {
-    const {favorite,seen,position}=current;
-    current=Object.assign(v,{favorite,seen,position});
+    const {favorite,seen,position,status}=current;
+    current=Object.assign(v,{favorite,seen,position,status});
     $('.top b').textContent=v.name;
   }
   if(menuVideo?.id===v.id)menuVideo=v;
@@ -294,11 +377,16 @@ function panel(content,anchor) {
 function dialog(title,body) {
   panel(`<div class="dialogTitle"><h3>${title}</h3>${button('close','닫기','X')}</div>${body}`);
 }
+function showFileInfo(f) {
+  return dialog('파일 정보',`<p>${escapeHtml(f.name)}</p><dl>${[['경로',escapeHtml(f.path||'')],['해상도',resolution(f)],['프레임률',frameRate(f)],['크기',size(f.size)],['재생 시간',time(f.duration)],['수정 날짜',date(f.modified)]].map(([k,d])=>`<dt>${k}</dt><dd>${d||'—'}</dd>`).join('')}</dl>`);
+}
 function toggleFavorite(v) {
   v.favorite=!v.favorite; save(v); render();
   toast(v.favorite?'즐겨찾기에 추가했습니다':'즐겨찾기에서 삭제했습니다');
 }
 function navigate(i) {
+  folderViews.clear();
+  pendingView=null;
   tab=i; setFolder(null); hero=0;
   $('#search').value=''; $('#searchBox').hidden=true;
   render(); window.scrollTo(0,0);
@@ -311,7 +399,7 @@ function back() {
   else if(!$('#settingsPage').hidden) closeSettings();
   else if(selected) selectEntry(null);
   else if(!$('#searchBox').hidden) closeSearch();
-  else if(folder) {setFolder(prefs.flat?null:parentPath(folder));render();window.scrollTo(0,0);}
+  else if(folder) {upFolder();render()}
   else if(tab) navigate(0);
   else if(android) android.finishApp();
 }
@@ -340,7 +428,7 @@ document.addEventListener('click',e=>{
     case 'clear-cache': return confirmCache();
     case 'empty-cache': return android?.thumbnails(true);
     case 'more-items': return loadMore();
-    case 'folder': setFolder(b.dataset.folder); render(); window.scrollTo(0,0); return;
+    case 'folder': rememberFolder(); setFolder(b.dataset.folder); render(); window.scrollTo(0,0); return;
     case 'back': return back();
     case 'search': $('#searchBox').hidden=false; $('#search').focus(); window.scrollTo(0,0); render(); return;
     case 'close-search': return closeSearch();
@@ -368,10 +456,7 @@ document.addEventListener('click',e=>{
       menuVideo=v;
       return panel(`<button data-action="favorite">${icon('Heart',18,v.favorite)}즐겨찾기 ${v.favorite?'해제':'추가'}</button><button data-action="info">${icon('Info',18)}파일 정보</button>`,b);
     case 'favorite': return toggleFavorite(menuVideo);
-    case 'info': {
-      const f=menuVideo;
-      return dialog('파일 정보',`<p>${escapeHtml(f.name)}</p><dl>${[['경로',escapeHtml(f.path)],['해상도',resolution(f)],['프레임률',frameRate(f)],['크기',size(f.size)],['재생 시간',time(f.duration)],['수정 날짜',date(f.modified)]].map(([k,d])=>`<dt>${k}</dt><dd>${d||'—'}</dd>`).join('')}</dl>`);
-    }
+    case 'info': return showFileInfo(menuVideo);
     default: if(current) playerAction(a); return;
   }
   writeLocal('preferences',prefs); render();

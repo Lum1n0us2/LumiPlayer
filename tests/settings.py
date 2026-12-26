@@ -28,8 +28,8 @@ with sync_playwright() as p:
         window.Lumi={
           initialize(){libraryLoaded(sample,'full')}, theme(){},
           readSettings(){return localStorage.getItem('native') || '{}'},
-          saveSettings(theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext,hideDelay){
-              localStorage.setItem('native',JSON.stringify({theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext,hideDelay}));
+          saveSettings(theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext,hideDelay,resumeAfterInterruption){
+              localStorage.setItem('native',JSON.stringify({theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext,hideDelay,resumeAfterInterruption}));
           },
           updateSettings(clear){if(!clear)localStorage.removeItem('native')}
         };
@@ -79,17 +79,20 @@ with sync_playwright() as p:
     expect(loc("#settingsPage h2")).to_have_text("목록")
     expect(loc("#nomedia")).to_be_checked()
     expect(loc("#showHidden")).not_to_be_checked()
-    expect(loc("#settingsCatalog > *")).to_have_count(5)
+    expect(loc("#settingsCatalog > *")).to_have_count(6)
     assert loc("#settingsCatalog input").evaluate_all("inputs=>inputs.map(i=>i.id)") == [
-        "nomedia", "showHidden", "autoResume", "autoNext", "backgroundAudio"
+        "nomedia", "showHidden", "autoResume", "autoNext", "backgroundAudio", "resumeAfterInterruption"
     ]
     expect(loc("#backgroundAudio")).not_to_be_checked()
+    expect(loc("#resumeAfterInterruption")).not_to_be_checked()
     expect(loc("#autoResume")).not_to_be_checked()
     expect(loc("#autoNext")).to_be_checked()
     loc("#autoResume").check()
     loc("#autoNext").uncheck()
     assert page.evaluate("JSON.parse(Lumi.readSettings()).autoResume && !JSON.parse(Lumi.readSettings()).autoNext")
     loc("#backgroundAudio").check()
+    loc("#resumeAfterInterruption").check()
+    assert page.evaluate("JSON.parse(Lumi.readSettings()).resumeAfterInterruption")
     assert page.evaluate("JSON.parse(Lumi.readSettings()).backgroundAudio")
     loc("#settingsCatalog label:has(#showHidden)").tap()
     expect(loc("#showHidden")).to_be_checked()
@@ -110,6 +113,7 @@ with sync_playwright() as p:
     expect(loc("#nomedia")).not_to_be_checked()
     expect(loc("#showHidden")).to_be_checked()
     expect(loc("#backgroundAudio")).to_be_checked()
+    expect(loc("#resumeAfterInterruption")).to_be_checked()
     expect(loc("#autoResume")).to_be_checked()
     expect(loc("#autoNext")).not_to_be_checked()
     loc("#showHidden").uncheck()
@@ -134,6 +138,7 @@ with sync_playwright() as p:
     expect(loc("#autoResume")).not_to_be_checked()
     expect(loc("#autoNext")).to_be_checked()
     expect(loc("#backgroundAudio")).not_to_be_checked()
+    expect(loc("#resumeAfterInterruption")).not_to_be_checked()
     back()
     back()
     assert ids() == "a"

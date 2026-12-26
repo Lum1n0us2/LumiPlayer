@@ -10,6 +10,7 @@ function refreshSettings() {
   $('#currentTheme').textContent=themeNames[theme];
   $('[data-action=choose-theme] svg').outerHTML=icon(themeIcons[theme]);
   $('#backgroundAudio').checked=!!prefs.backgroundAudio;
+  $('#resumeAfterInterruption').checked=prefs.resumeAfterInterruption===true;
   $('#autoResume').checked=!!prefs.autoResume;
   $('#autoNext').checked=prefs.autoNext!==false;
   $('#nomedia').checked=prefs.nomedia!==false;
@@ -30,11 +31,11 @@ function confirmCache() {
 function saveSettings(filterChanged=false) {
   writeLocal('preferences',prefs);
   android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden,!!prefs.backgroundAudio,
-    !!prefs.autoResume,prefs.autoNext!==false,hideDelay());
+    !!prefs.autoResume,prefs.autoNext!==false,hideDelay(),prefs.resumeAfterInterruption===true);
   refreshSettings();
   if(filterChanged){checkFolder();render()}
 }
-for(const key of ['nomedia','showHidden','backgroundAudio','autoResume','autoNext']) {
+for(const key of ['nomedia','showHidden','backgroundAudio','autoResume','autoNext','resumeAfterInterruption']) {
   $('#'+key).onchange=e=>{prefs[key]=e.target.checked;saveSettings(key==='nomedia'||key==='showHidden')};
 }
 function chooseDelay() {
@@ -73,6 +74,7 @@ function closeSettings() {
   $('#settingsPage').hidden=true;
   $('#library').hidden=false;
   window.scrollTo(0,libraryScroll);
+  restoreFolder();
   $('[data-action=settings]').focus({preventScroll:true});
 }
 function confirmSettings(option) {
@@ -85,14 +87,16 @@ function confirmSettings(option) {
 }
 function updateSettings(option,fromNative=false) {
   if(option==='clear') {
+    serviceHistory?.clear();
     for(const id of Object.keys(state)) {
       if(state[id].favorite)state[id]={favorite:true};
       else delete state[id];
     }
     for(const v of videos) {
       v.position=v.seen=0;
+      v.status=UNPLAYED;
       // Preview media has pre-filled resume points. Keep them cleared on reload.
-      if(!android)state[v.id]={favorite:v.favorite,position:0,seen:0};
+      if(!android)state[v.id]={favorite:v.favorite,...historyEntry(v)};
     }
     writeLocal('video-state',state);
     writeLocal('search-history');
@@ -194,7 +198,10 @@ function discardDeleted(key) {
   discardState(videos.filter(v=>v.id===key || (key.endsWith('/') && v.path.startsWith(key))).map(v=>v.id));
 }
 function discardState(ids) {
-  for(const id of ids)delete state[id];
+  for(const id of ids) {
+    delete state[id];
+    serviceHistory?.delete(id);
+  }
   if(prefs.videoModes || prefs.speeds){
     for(const id of ids){
       delete prefs.videoModes?.[id];
