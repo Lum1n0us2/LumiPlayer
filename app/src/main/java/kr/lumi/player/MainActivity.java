@@ -4,6 +4,9 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.widget.Toast;
 import android.content.pm.PackageManager;
 import android.database.ContentObserver;
 import android.graphics.Color;
@@ -36,7 +39,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int ACCESS=10, OPEN=11;
+    private static final int ACCESS=10, OPEN=11, LINK_FOLDER=12;
     private static final String ORIGIN="https://app.lumi.invalid/";
     private static final String READ=Build.VERSION.SDK_INT>=33
             ? Manifest.permission.READ_MEDIA_VIDEO : Manifest.permission.READ_EXTERNAL_STORAGE;
@@ -49,6 +52,7 @@ public final class MainActivity extends Activity {
     private android.widget.MediaController controller;
     private FrameLayout root;
     private VideoLibrary library;
+    private SharedPreferences options;
     private FileActions files;
     private VideoView video;
     private MediaPlayer media;
@@ -70,6 +74,7 @@ public final class MainActivity extends Activity {
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        options=getSharedPreferences("basicLibrary",0);
         library=new VideoLibrary(getApplicationContext());
         files=new FileActions(this,library,worker,deleted->{
             if(deleted!=null) {
@@ -118,8 +123,7 @@ public final class MainActivity extends Activity {
             browser.destroy();
             browser=null;
         }
-        dark=false;
-        systemBars();
+        applyNativeTheme();
         basic=new BasicLibrary(this,library,worker,files,()->scan(null),this::pickFile,this::requestAccess,
                 id->startVideo(id,0),enabled->{
                     includeRates=enabled;
@@ -202,11 +206,13 @@ public final class MainActivity extends Activity {
         }
         final int revision=++generation;
         final boolean rates=includeRates;
+        final ListFilter filter=new ListFilter(options.getBoolean("nomedia",true),options.getBoolean("showHidden",false));
         final String access=allowed(READ)?"full":hasLimitedAccess()?"limited":"denied";
         worker.execute(()->{
             try {
                 if(revision!=generation && picked==null)return;
-                JSONArray rows=library.scan(!access.equals("denied"),picked);
+                JSONArray rows=library.scan(!access.equals("denied"),picked,filter,
+                        ()->generation!=revision || Thread.currentThread().isInterrupted());
                 String id=library.getSelectedId();
                 if(revision!=generation || isDestroyed())return;
                 if(rates && library.hasMissingRates(rows)) {
@@ -249,8 +255,37 @@ public final class MainActivity extends Activity {
         try { picking=true; startActivityForResult(intent,OPEN); }
         catch(ActivityNotFoundException e) {picking=false;js("toast('파일 선택기를 열 수 없습니다')");}
     }
+    void linkFolder() {
+        if(picking || files.busy() || !active)return;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {picking=true;startActivityForResult(intent,LINK_FOLDER);}
+        catch(ActivityNotFoundException e) {
+            picking=false;
+            Toast.makeText(this,"폴더 선택기를 열 수 없습니다",Toast.LENGTH_SHORT).show();
+        }
+    }
+    void unlinkFolder(String key) {
+        library.linked.unlink(key);
+        refreshLinks();
+    }
+    private void refreshLinks() {
+        if(basic!=null)basic.refreshLinks();
+        else js("refreshSettings()");
+        scan(null);
+    }
+
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==LINK_FOLDER) {
+            if(result==RESULT_OK && data!=null && data.getData()!=null) {
+                boolean added=library.linked.link(data.getData());
+                Toast.makeText(this,added?"폴더를 연결했습니다":"기기 저장소의 하위 폴더를 선택해 주세요",Toast.LENGTH_SHORT).show();
+                if(added)refreshLinks();
+            }
+            return;
+        }
         if(request!=OPEN) {files.result(request,result,data);return;}
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
         if(uri!=null) {
@@ -283,8 +318,28 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void edit(boolean folder,String key,boolean delete) {
             ui.post(()->{if(video==null && active)files.edit(folder,key,delete);});
         }
+        @JavascriptInterface public String readSettings() {
+            JSONObject data=new JSONObject();
+            try {
+                // Preserve the existing WebView theme until it has been shared with the fallback UI.
+                if(options.contains("theme"))data.put("theme",options.getInt("theme",0));
+                data.put("nomedia",options.getBoolean("nomedia",true));
+                data.put("showHidden",options.getBoolean("showHidden",false));
+            } catch(org.json.JSONException e) {throw new IllegalStateException(e);}
+            return data.toString();
+        }
+        @JavascriptInterface public void saveSettings(int theme,boolean nomedia,boolean hidden) {
+            if(theme<0 || theme>2)return;
+            boolean changed=nomedia!=options.getBoolean("nomedia",true) || hidden!=options.getBoolean("showHidden",false);
+            options.edit().putInt("theme",theme).putBoolean("nomedia",nomedia).putBoolean("showHidden",hidden).apply();
+            if(changed)ui.post(()->scan(null));
+        }
+        @JavascriptInterface public String linkedFolders() {return library.linked.links().toString();}
+        @JavascriptInterface public void linkFolder() {ui.post(MainActivity.this::linkFolder);}
+        @JavascriptInterface public void unlinkFolder(String key) {ui.post(()->MainActivity.this.unlinkFolder(key));}
         @JavascriptInterface public void updateSettings(boolean clear) {
-            BasicLibrary.updateOptions(getSharedPreferences("basicLibrary",0),clear);
+            BasicLibrary.updateOptions(options,clear);
+            if(!clear)ui.post(()->scan(null));
         }
         @JavascriptInterface public int takeSettingsChanges() {
             android.content.SharedPreferences prefs=getSharedPreferences("basicLibrary",0);
@@ -298,6 +353,19 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void play(String id,int position){ui.post(()->startVideo(id,position));}
         @JavascriptInterface public void control(String action,double value){ui.post(()->command(action,value));}
         @JavascriptInterface public void finishApp(){ui.post(MainActivity.this::finish);}
+    }
+
+    boolean applyNativeTheme() {
+        int theme=options.getInt("theme",0);
+        boolean systemDark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        dark=theme==2 || (theme==0 && systemDark);
+        systemBars();
+        return dark;
+    }
+
+    @Override public void onConfigurationChanged(Configuration next) {
+        super.onConfigurationChanged(next);
+        if(basic!=null)basic.applyTheme();
     }
 
     private void systemBars() {

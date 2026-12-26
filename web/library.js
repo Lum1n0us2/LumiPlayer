@@ -24,6 +24,7 @@ const title = v => escapeHtml(v.name.replace(/\.[^.]+$/,'') || v.name);
 const ratio = v => Math.min(100,(v.position || 0) * 100/(v.duration||1));
 const byId = id => videos.find(v=>v.id===id);
 const prefs = JSON.parse(localStorage.getItem('preferences')||'{}');
+if(android?.readSettings)Object.assign(prefs,JSON.parse(android.readSettings()));
 const state = JSON.parse(localStorage.getItem('video-state')||'{}');
 let videos=[], tab=0, folder=null, hero=0, sort=prefs.sort||0, list=!!prefs.list;
 let ascending=prefs.ascending??(sort===1), display={...defaults,...prefs.display};
@@ -48,8 +49,16 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>$('#toast').hidden=true,2300);
 }
+// A hidden ancestor hides its entire subtree, including matches in search and favorites.
+function listed(v) {
+  if(prefs.nomedia!==false && v.nomedia)return false;
+  return !!prefs.showHidden || (!v.name.startsWith('.') && !/(^|\/)\./.test(v.path));
+}
+function checkFolder() {
+  if(folder&&!videos.some(v=>listed(v) && (prefs.flat?v.path===folder:v.path.startsWith(folder))))folder=null;
+}
 function renderHero() {
-  const recent=videos.filter(v=>v.position>0 && ratio(v)<99).sort((a,b)=>b.seen-a.seen).slice(0,5);
+  const recent=videos.filter(v=>listed(v) && v.position>0 && ratio(v)<99).sort((a,b)=>b.seen-a.seen).slice(0,5);
   const el=$('#banner');
   if(tab===2 || folder || !$('#searchBox').hidden || !recent.length){el.innerHTML='';return}
   hero=(hero+recent.length)%recent.length;
@@ -87,7 +96,7 @@ function render() {
   $('nav').innerHTML=tabs.map(([name,symbol],i)=>`<button data-action="tab" data-i="${i}" aria-pressed="${tab===i}">${icon(symbol,20)}${name}</button>`).join('');
   renderHero();
   const query=$('#search').value.toLocaleLowerCase().trim();
-  const items=videos.filter(v=>(!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
+  const items=videos.filter(v=>listed(v) && (!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
     && (tab!==2 || v.favorite) && v.name.toLocaleLowerCase().includes(query)).sort(compare);
   const {groups,files}=browse(items);
   const label=query?'검색 결과':folder?escapeHtml(pathName(folder)):['폴더','모든 동영상','즐겨찾기'][tab];
@@ -121,7 +130,7 @@ function libraryLoaded(data,access) {
     v.path=v.path??v.folder+'/';
     return Object.assign(v,state[v.id]);
   });
-  if(folder&&!videos.some(v=>prefs.flat?v.path===folder:v.path.startsWith(folder))) folder=null;
+  checkFolder();
   render();
 }
 function hidePanel() {
@@ -197,7 +206,11 @@ document.addEventListener('click',e=>{
     case 'sort': return optionsPanel();
     case 'apply': applyOptions();break;
     case 'settings': return openSettings();
-    case 'theme': prefs.theme=i; applyTheme(); refreshThemes(); break;
+    case 'general': case 'catalog': return settingsSection(a);
+    case 'choose-theme': return chooseTheme();
+    case 'theme': prefs.theme=i; applyTheme(); return saveSettings();
+    case 'link-folder': return android.linkFolder();
+    case 'unlink-folder': return android.unlinkFolder(b.dataset.key);
     case 'clear': case 'reset': return confirmSettings(a);
     case 'confirm': return updateSettings(b.dataset.option);
     case 'deselect': return selectEntry(null);

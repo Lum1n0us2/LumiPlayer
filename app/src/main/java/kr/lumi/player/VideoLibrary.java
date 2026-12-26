@@ -11,6 +11,7 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.MediaStore.Video.Media;
 import android.provider.OpenableColumns;
@@ -24,6 +25,10 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.File;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -32,6 +37,7 @@ import java.util.UUID;
 final class VideoLibrary {
     private final Context context;
     private final ContentResolver resolver;
+    final LinkedFolders linked;
     static final class Target {
         final Uri uri;  // null for a physical folder
         final String name, path;
@@ -57,6 +63,7 @@ final class VideoLibrary {
     VideoLibrary(Context context) {
         this.context = context;
         resolver = context.getContentResolver();
+        linked=new LinkedFolders(resolver);
     }
 
     Target target(String key) { return sources.get(key); }
@@ -106,31 +113,34 @@ final class VideoLibrary {
     }
     String getSelectedId() { return selectedId; }
 
-    JSONArray scan(boolean canQuery, Uri picked) throws JSONException {
+    JSONArray scan(boolean canQuery, Uri picked, ListFilter filter, BooleanSupplier cancelled) throws JSONException {
         if (picked != null) selected = picked;
         Map<String,Target> next = new LinkedHashMap<>();
         JSONArray rows = new JSONArray();
+        List<LinkedFolders.Video> extra=linked.scan(filter,cancelled);
+        Set<String> indexed=new HashSet<>();
+        if(cancelled.getAsBoolean())return rows;
         if (canQuery) {
             boolean scoped=Build.VERSION.SDK_INT>=29;
             String[] columns = { Media._ID, Media.DISPLAY_NAME, Media.BUCKET_DISPLAY_NAME,
                     Media.SIZE, Media.DURATION, Media.DATE_MODIFIED, Media.WIDTH, Media.HEIGHT,
-                    Media.MIME_TYPE, scoped?Media.RELATIVE_PATH:Media.DATA,
-                    scoped?Media.VOLUME_NAME:Media.BUCKET_ID };
+                    Media.MIME_TYPE, Media.DATA, Media.VOLUME_NAME, Media.RELATIVE_PATH };
+            if(!scoped)columns=java.util.Arrays.copyOf(columns,10);
             // The external collection includes removable storage and respects selected-only access.
             Uri collection = Media.EXTERNAL_CONTENT_URI;
             try (Cursor cursor = resolver.query(collection, columns, null, null, Media.DATE_MODIFIED+" DESC")) {
                 while (cursor != null && cursor.moveToNext()) {
+                    if(cancelled.getAsBoolean())return rows;
                     String volume = scoped ? cursor.getString(10) : null;
                     Uri base = volume==null ? collection : Media.getContentUri(volume);
                     Uri uri = ContentUris.withAppendedId(base, cursor.getLong(0));
                     String id = "m" + cursor.getLong(0) + "_" + cursor.getLong(3);
                     String raw=cursor.getString(9);
                     String bucket=cursor.getString(2);
-                    String relative=raw;
+                    String relative=scoped?cursor.getString(11):null;
                     String storage=MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume)?"primary":volume;
                     if(!scoped && raw!=null) {
                         String parent=new File(raw).getParent();
-                        relative=null;
                         if(parent!=null && parent.matches("/storage/emulated/[0-9]+(/.*)?")) {
                             storage="primary";
                             relative=parent.replaceFirst("^/storage/emulated/[0-9]+/?","");
@@ -139,14 +149,18 @@ final class VideoLibrary {
                             relative=parent.replaceFirst("^/storage/[^/]+/?","");
                         }
                     }
-                    String prefix=storage==null || storage.equals("primary")?"":"외장 저장소 ("+storage+")/";
+                    String prefix=LinkedFolders.prefix(storage);
                     if(relative!=null) {
                         if(relative.equals("/"))relative="";
                         if(!relative.isEmpty() && !relative.endsWith("/"))relative+="/";
-                        addFolders(next,prefix,storage,relative);
                     }
                     String path=prefix+(relative==null?(bucket==null?"기타":bucket)+"/":relative);
-                    JSONObject item=row(id,cursor.getString(1),bucket,cursor.getLong(3),
+                    String name=cursor.isNull(1)?"동영상":cursor.getString(1);
+                    File parent=raw==null?null:new File(raw).getParentFile();
+                    if(!filter.include(path,name,parent))continue;
+                    if(relative!=null)addFolders(next,prefix,storage,relative);
+                    if(!extra.isEmpty())indexed.add(path+name);
+                    JSONObject item=row(id,name,bucket,cursor.getLong(3),
                             cursor.getLong(4),cursor.getLong(5)*1000L);
                     item.put("path",path).put("width",cursor.getInt(6)).put("height",cursor.getInt(7))
                             .put("mime",cursor.getString(8));
@@ -155,11 +169,26 @@ final class VideoLibrary {
                 }
             }
         }
-        for (UriPermission grant : resolver.getPersistedUriPermissions()) {
-            if (grant.isReadPermission() && !grant.getUri().equals(selected))
-                addDocument(next, rows, grant.getUri());
+        for(LinkedFolders.Video v:extra) {
+            if(cancelled.getAsBoolean())return rows;
+            String path=LinkedFolders.path(v.parent)+"/";
+            if(!filter.include(path,v.name,null) || !indexed.add(path+v.name))continue;
+            String relative=v.parent.substring(v.parent.indexOf(':')+1)+"/";
+            String volume=v.parent.substring(0,v.parent.indexOf(':'));
+            String id="t"+UUID.nameUUIDFromBytes((v.parent+"/"+v.name).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String folder=relative.substring(0,relative.length()-1);
+            folder=folder.substring(folder.lastIndexOf('/')+1);
+            JSONObject item=row(id,v.name,folder,v.bytes,0,v.modified).put("path",path).put("mime",v.type);
+            readMetadata(item,v.uri);
+            addFolders(next,LinkedFolders.prefix(volume),volume,relative);
+            next.put(id,new Target(v.uri,v.name,path,null,null));
+            rows.put(item);
         }
-        selectedId = selected == null ? null : addDocument(next, rows, selected);
+        for (UriPermission grant : resolver.getPersistedUriPermissions()) {
+            if(grant.isReadPermission() && !DocumentsContract.isTreeUri(grant.getUri()) && !grant.getUri().equals(selected))
+                addDocument(next,rows,grant.getUri(),filter);
+        }
+        selectedId = selected == null ? null : addDocument(next,rows,selected,filter);
         // Do not offer a real folder operation on a mixed virtual group.
         if(next.keySet().stream().anyMatch(id->id.startsWith("d") && !id.endsWith("/")))
             next.remove("불러온 파일/");
@@ -225,7 +254,18 @@ final class VideoLibrary {
                 .put("thumb","thumb/"+id+"?v="+modified);
     }
 
-    private String addDocument(Map<String,Target> next, JSONArray rows, Uri uri) throws JSONException {
+    private void readMetadata(JSONObject item,Uri uri) throws JSONException {
+        MediaMetadataRetriever metadata = new MediaMetadataRetriever();
+        try {
+            metadata.setDataSource(context,uri);
+            item.put("duration",Long.parseLong(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION))/1000.0);
+            item.put("width",Integer.parseInt(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)));
+            item.put("height",Integer.parseInt(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)));
+        } catch(RuntimeException ignored) { /* Streaming providers may omit metadata. */ }
+        finally {release(metadata);}
+    }
+
+    private String addDocument(Map<String,Target> next, JSONArray rows, Uri uri,ListFilter filter) throws JSONException {
         if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) return null;
         try {
             String type = resolver.getType(uri);
@@ -243,15 +283,25 @@ final class VideoLibrary {
                     OpenableColumns.SIZE},null,null,null)) {
                 if (c==null || !c.moveToFirst()) return null;
                 String id = "d"+UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                long duration = 0;
-                MediaMetadataRetriever metadata = new MediaMetadataRetriever();
-                try {
-                    metadata.setDataSource(context, uri);
-                    duration = Long.parseLong(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
-                } catch (RuntimeException ignored) { /* Updated when playback starts. */ }
-                finally { release(metadata); }
-                rows.put(row(id,c.getString(0),"불러온 파일",c.getLong(1),duration,0).put("mime",type));
-                next.put(id,new Target(uri,rows.getJSONObject(rows.length()-1).getString("name"),"불러온 파일/",null,null));
+                String name=c.isNull(0)?"동영상":c.getString(0);
+                String parent="";
+                File directory=null;
+                if(LinkedFolders.AUTHORITY.equals(uri.getAuthority())) {
+                    String doc=DocumentsContract.getDocumentId(uri);
+                    String path=LinkedFolders.path(doc);
+                    parent=path.substring(0,path.lastIndexOf('/')+1);
+                    File file=LinkedFolders.directory(doc);
+                    if(file!=null)directory=file.getParentFile();
+                    for(Map.Entry<String,Target> entry:next.entrySet()) {
+                        Target t=entry.getValue();
+                        if(t.uri!=null && t.path.equals(parent) && t.name.equals(name))return entry.getKey();
+                    }
+                }
+                if(!filter.include(parent,name,directory))return null;
+                JSONObject item=row(id,name,"불러온 파일",c.getLong(1),0,0).put("mime",type);
+                readMetadata(item,uri);
+                rows.put(item);
+                next.put(id,new Target(uri,name,"불러온 파일/",null,null));
                 return id;
             }
         } catch (RuntimeException unavailable) { return null; }

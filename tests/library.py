@@ -69,10 +69,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     click("close-search")
     click("home")
     click("settings")
+    click("general")
+    click("choose-theme")
     locate('[data-action=theme]').nth(2).click()
     expect(locate('html')).to_have_class('dark')
     click("clear")
     click("confirm")
+    click("back")
     click("back")
     expect(locate("#hero")).to_have_count(0)
     assert not errors, errors

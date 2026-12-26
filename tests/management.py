@@ -117,9 +117,12 @@ with sync_playwright() as p:
     expect(loc("#shade")).to_be_hidden()
     expect(loc("#library")).to_be_hidden()
     expect(loc("#settingsPage")).to_be_visible()
-    expect(loc("#settingsPage .setting")).to_have_count(3)
-    expect(loc("#settingsPage .setting").last).to_contain_text("LumiPlayer 0.0.3 (v3)")
-    assert loc("#settingsPage .setting").last.evaluate("el=>!el.matches('button,a')")
+    expect(loc("#settingsPage .setting:visible")).to_have_count(2)
+    click("general")
+    expect(loc("#settingsGeneral .setting")).to_have_count(4)
+    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 0.0.5 (v5)")
+    assert loc("#settingsGeneral .setting").last.evaluate("el=>!el.matches('button,a')")
+    click("choose-theme")
     loc('[data-action=theme]').nth(2).click()
     click("reset")
     click("close")
@@ -134,6 +137,7 @@ with sync_playwright() as p:
     for w, h in [(320, 568), (360, 740), (740, 360), (1280, 800)]:
         page.set_viewport_size(dict(width=w, height=h))
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), w
+    click("back")
     click("back")
     expect(loc("#searchBox")).to_be_hidden()
     expect(loc("nav [aria-pressed=true]")).to_have_text("동영상")
@@ -158,9 +162,12 @@ with sync_playwright() as p:
     assert page.evaluate("requested") == [False, "a", True]
     assert page.evaluate("!!byId('a')")
     click("settings")
+    click("general")
     click("clear")
     click("confirm")
     assert page.evaluate("cleared") is True
+    page.keyboard.press("Escape")
+    expect(loc("#settingsRoot")).to_be_visible()
     page.keyboard.press("Escape")
     expect(loc("#settingsPage")).to_be_hidden()
     assert not errors, errors

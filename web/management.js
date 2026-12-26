@@ -1,23 +1,56 @@
 'use strict';
-let libraryScroll=0;
-function refreshThemes() {
-  const themes=$('.themes');
-  if(!themes.children.length) {
-    themes.innerHTML=themeNames.map((name,i)=>
-      `<button data-action="theme" data-i="${i}">${icon(['Monitor','Sun','Moon'][i])}${name}</button>`
-    ).join('');
+let libraryScroll=0, section='root';
+const themeIcons=['Monitor','Sun','Moon'];
+function refreshSettings() {
+  const theme=prefs.theme||0;
+  $('#currentTheme').textContent=themeNames[theme];
+  $('[data-action=choose-theme] svg').outerHTML=icon(themeIcons[theme]);
+  $('#nomedia').checked=prefs.nomedia!==false;
+  $('#showHidden').checked=!!prefs.showHidden;
+  if(section==='catalog' && android?.linkedFolders) {
+    const links=JSON.parse(android.linkedFolders());
+    $('#linkedFolders').hidden=!links.length && !prefs.showHidden && prefs.nomedia!==false;
+    $('#linkedPaths').innerHTML=links.map(link=>`<div><span>${escapeHtml(link.path)}</span>
+      <button data-action="unlink-folder" data-key="${escapeHtml(link.key)}" aria-label="${escapeHtml(link.path)} 연결 해제">해제</button></div>`).join('');
   }
-  [...themes.children].forEach((b,i)=>b.setAttribute('aria-pressed',i===(prefs.theme||0)));
+}
+function saveSettings() {
+  localStorage.setItem('preferences',JSON.stringify(prefs));
+  android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden);
+  refreshSettings();
+  checkFolder();
+  render();
+}
+for(const key of ['nomedia','showHidden']) {
+  $('#'+key).onchange=e=>{prefs[key]=e.target.checked;saveSettings()};
+}
+function chooseTheme() {
+  dialog('테마',`<div class="themes">${themeNames.map((name,i)=>
+    `<button data-action="theme" data-i="${i}" aria-pressed="${i===(prefs.theme||0)}">${icon(themeIcons[i],20)}${name}${i===(prefs.theme||0)?icon('Check',20):''}</button>`
+  ).join('')}</div>`);
+  $('#panel').setAttribute('aria-label','테마');
+  $('.themes [aria-pressed=true]').focus();
+}
+function settingsSection(next) {
+  const previous=section;
+  section=next;
+  $('#settingsPage h2').textContent={root:'설정',general:'일반',catalog:'목록'}[section];
+  $('#settingsRoot').hidden=section!=='root';
+  $('#settingsGeneral').hidden=section!=='general';
+  $('#settingsCatalog').hidden=section!=='catalog';
+  refreshSettings();
+  window.scrollTo(0,0);
+  const focus=section==='root' && previous!=='root' ? `[data-action="${previous}"]` : '#settingsPage [data-action=back]';
+  $(focus).focus({preventScroll:true});
 }
 function openSettings() {
   libraryScroll=window.scrollY;
   $('#library').hidden=true;
   $('#settingsPage').hidden=false;
-  refreshThemes();
-  window.scrollTo(0,0);
-  $('#settingsPage button').focus({preventScroll:true});
+  settingsSection('root');
 }
 function closeSettings() {
+  if(section!=='root')return settingsSection('root');
   $('#settingsPage').hidden=true;
   $('#library').hidden=false;
   window.scrollTo(0,libraryScroll);
@@ -27,7 +60,7 @@ function confirmSettings(option) {
   const clear=option==='clear';
   dialog(clear?'사용 기록을 삭제할까요?':'설정을 초기화할까요?',
     `<p>${clear?'재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기는 유지됩니다.':
-    '보기, 정렬, 화면 모드를 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.'}</p>
+    '테마, 목록, 보기 및 정렬 설정을 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.'}</p>
     <div class="confirm"><button data-action="close">취소</button>
     <button class="primary" data-action="confirm" data-option="${option}">${clear?'기록 삭제':'초기화'}</button></div>`);
 }
@@ -55,7 +88,8 @@ function updateSettings(option,fromNative=false) {
     list=ascending=false;
     display={...defaults};
     applyTheme();
-    refreshThemes();
+    refreshSettings();
+    checkFolder();
     if(android && rates)android.frameRates(false);
   }
   if(!fromNative) {

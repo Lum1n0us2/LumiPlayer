@@ -1,6 +1,6 @@
 package kr.lumi.player;
 
-import android.app.Activity;
+import android.widget.CheckBox;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import java.util.ArrayList;
@@ -36,7 +36,14 @@ import java.util.concurrent.Executor;
 /** Native, low-resource UI for missing, outdated or terminated WebView renderers. */
 @android.annotation.SuppressLint("ViewConstructor") // Created in code with the active library.
 final class BasicLibrary extends LinearLayout {
-    private static final int INK=0xff1a1a1a, MUTED=0xff616773, BLUE=0xff0066ff;
+    private int ink=0xff1a1a1a,muted=0xff616773,accent=0xff0066ff;
+    private static final String[] THEMES={"시스템 설정","라이트","다크"};
+    private static final int ROOT=0,GENERAL=1,CATALOG=2;
+    private final MainActivity owner;
+    private final Runnable refresh;
+    private final LinearLayout settingsBody;
+    private boolean dark;
+    private int page;
     private final TextView count,empty,access,folders,videos;
     private final LinearLayout content,tabs,selection;
     private final ScrollView settings;
@@ -56,9 +63,11 @@ final class BasicLibrary extends LinearLayout {
     private boolean ascending;
     private int sort;
 
-    BasicLibrary(Activity owner, VideoLibrary library, Executor executor, FileActions files,
+    BasicLibrary(MainActivity owner, VideoLibrary library, Executor executor, FileActions files,
                  Runnable refresh, Runnable pick, Runnable grant, Consumer<String> play,Consumer<Boolean> setRates) {
         super(owner);
+        this.owner=owner;
+        this.refresh=refresh;
         this.library=library;
         this.files=files;
         this.setRates=setRates;
@@ -79,12 +88,12 @@ final class BasicLibrary extends LinearLayout {
         ImageView logo=new ImageView(owner);
         logo.setImageResource(R.drawable.launcher);
         header.addView(logo,dp(38),dp(38));
-        header.addView(text("LumiPlayer",21,INK,true),new LayoutParams(0,-2,1));
+        header.addView(text("LumiPlayer",21,ink,true),new LayoutParams(0,-2,1));
         header.addView(link("열기",pick),dp(44),dp(48));
         header.addView(link("새로고침",refresh),dp(68),dp(48));
         header.addView(link("설정",()->showSettings(true)),dp(44),dp(48));
         content.addView(header,-1,dp(48));
-        count=text("동영상 불러오는 중",19,INK,true);
+        count=text("동영상 불러오는 중",19,ink,true);
         count.setGravity(Gravity.CENTER_VERTICAL);
         count.setSingleLine();
         count.setEllipsize(TextUtils.TruncateAt.END);
@@ -92,7 +101,7 @@ final class BasicLibrary extends LinearLayout {
         LinearLayout tools=new LinearLayout(owner);
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.addView(count,new LayoutParams(0,-1,1));
-        sortButton=text("",14,BLUE,true);
+        sortButton=text("",14,accent,true);
         sortButton.setGravity(Gravity.CENTER);
         sortButton.setMinWidth(dp(82));
         sortButton.setMinHeight(dp(48));
@@ -113,7 +122,7 @@ final class BasicLibrary extends LinearLayout {
             return true;
         });
         content.addView(list,new LayoutParams(-1,0,1));
-        empty=text("",15,MUTED,false);
+        empty=text("",15,muted,false);
         empty.setGravity(Gravity.CENTER);
         content.addView(empty,new LayoutParams(-1,0,1));
         list.setEmptyView(empty);
@@ -136,13 +145,17 @@ final class BasicLibrary extends LinearLayout {
         selection.addView(delete,new LayoutParams(0,-1,1));
         selection.setVisibility(GONE);
         content.addView(selection,-1,dp(58));
-        settings=settingsPage();
+        settings=new ScrollView(owner);
+        settingsBody=new LinearLayout(owner);
+        settingsBody.setOrientation(VERTICAL);
+        settings.addView(settingsBody);
         settings.setVisibility(GONE);
         addView(settings,-1,-1);
+        applyTheme();
     }
 
     private TextView link(String label,Runnable clicked) {
-        TextView b=text(label,15,BLUE,true);
+        TextView b=text(label,15,accent,true);
         b.setGravity(Gravity.CENTER);
         b.setOnClickListener(v->clicked.run());
         return b;
@@ -157,7 +170,9 @@ final class BasicLibrary extends LinearLayout {
     }
 
     boolean back() {
-        if(settings.getVisibility()==VISIBLE)showSettings(false);
+        if(settings.getVisibility()==VISIBLE) {
+            if(page!=ROOT)settingsPage(ROOT);else showSettings(false);
+        }
         else if(selected!=null)select(null);
         else if(!directory.isEmpty())open(true,directory.substring(0,directory.lastIndexOf('/',directory.length()-2)+1));
         else if(!folderMode)open(true,"");
@@ -208,8 +223,8 @@ final class BasicLibrary extends LinearLayout {
         rows.addAll(groups.values());
         if(rows.isEmpty() && !directory.isEmpty()) {open(true,"");return;}
         if(selected!=null && rows.stream().noneMatch(v->key(v).equals(selected)))select(null);
-        folders.setTextColor(folderMode?BLUE:MUTED);
-        videos.setTextColor(folderMode?MUTED:BLUE);
+        folders.setTextColor(folderMode?accent:muted);
+        videos.setTextColor(folderMode?muted:accent);
         folders.setSelected(folderMode);
         videos.setSelected(!folderMode);
         count.setText(!folderMode?getResources().getString(R.string.video_count,rows.size()):
@@ -232,55 +247,143 @@ final class BasicLibrary extends LinearLayout {
         select(null);
         content.setVisibility(on?GONE:VISIBLE);
         settings.setVisibility(on?VISIBLE:GONE);
-        settings.scrollTo(0,0);
+        if(on)settingsPage(ROOT);
     }
 
-    private ScrollView settingsPage() {
-        ScrollView page=new ScrollView(getContext());
-        LinearLayout body=new LinearLayout(getContext());
-        body.setOrientation(VERTICAL);
-        page.addView(body);
-        TextView back=text("←   설정",21,INK,true);
-        back.setGravity(Gravity.CENTER_VERTICAL);
-        back.setOnClickListener(v->showSettings(false));
-        body.addView(back,-1,dp(56));
-        TextView general=text("일반",15,BLUE,true);
-        general.setGravity(Gravity.CENTER_VERTICAL);
-        body.addView(general,-1,dp(48));
-        addSetting(body,"사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",()->confirm(true));
-        addSetting(body,"설정 초기화","정렬을 기본값으로 되돌립니다.",()->confirm(false));
-        addSetting(body,"버전 기록","LumiPlayer 0.0.3 (v3)",null);
-        return page;
+    void refreshLinks() {
+        if(settings.getVisibility()==VISIBLE && page==CATALOG)settingsPage(CATALOG);
     }
-    private void addSetting(LinearLayout body,String title,String description,Runnable click) {
+
+    private void settingsPage(int level) {
+        page=level;
+        settings.scrollTo(0,0);
+        LinearLayout body=settingsBody;
+        body.removeAllViews();
+        TextView title=text("←   "+(level==ROOT?"설정":level==GENERAL?"일반":"목록"),20,ink,true);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setOnClickListener(v->back());
+        body.addView(title,-1,dp(52));
+        if(level==ROOT) {
+            addSetting("일반",null,"›",()->settingsPage(GENERAL));
+            addSetting("목록",null,"›",()->settingsPage(CATALOG));
+        } else if(level==GENERAL) {
+            addSetting("테마",null,THEMES[options.getInt("theme",0)]+"  ›",this::chooseTheme);
+            addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
+            addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
+            addSetting("버전 기록","LumiPlayer 0.0.5 (v5)",null,null);
+        } else {
+            boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
+            addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
+            addCheck("숨겨진 파일 표시","점(.)으로 시작하는 파일과 폴더를 표시합니다.","showHidden",hidden);
+            JSONArray folders=library.linked.links();
+            if(hidden || !respect || folders.length()>0) {
+                addSetting("폴더 연결","Android가 목록에 제공하지 않는 영상은 해당 폴더를 연결해 불러올 수 있습니다.","＋",owner::linkFolder);
+                for(int i=0;i<folders.length();i++) {
+                    JSONObject f=folders.optJSONObject(i);
+                    addSetting(f.optString("path"),null,"해제",()->owner.unlinkFolder(f.optString("key")));
+                }
+            }
+        }
+    }
+
+    private LinearLayout addSetting(String title,String description,String end,Runnable click) {
+        View line=new View(getContext());
+        line.setBackgroundColor(dark?0xff35373e:0xffe6e8ed);
+        settingsBody.addView(line,-1,dp(1));
         LinearLayout row=new LinearLayout(getContext());
-        row.setOrientation(VERTICAL);
-        row.setPadding(0,dp(16),0,dp(16));
-        row.addView(text(title,17,INK,true));
-        TextView detail=text(description,14,MUTED,false);
-        detail.setPadding(0,dp(4),0,0);
-        row.addView(detail);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(52));
+        row.setPadding(0,dp(10),0,dp(10));
+        LinearLayout labels=new LinearLayout(getContext());
+        labels.setOrientation(VERTICAL);
+        labels.addView(text(title,16,ink,true));
+        if(description!=null) {
+            TextView detail=text(description,13,muted,false);
+            detail.setPadding(0,dp(3),dp(10),0);
+            labels.addView(detail);
+        }
+        row.addView(labels,new LayoutParams(0,-2,1));
+        if(end!=null)row.addView(text(end,end.length()==1?22:14,muted,false));
         if(click!=null)row.setOnClickListener(v->click.run());
-        body.addView(row,-1,-2);
+        settingsBody.addView(row,-1,-2);
+        return row;
     }
+
+    private void addCheck(String title,String detail,String key,boolean checked) {
+        CheckBox check=new CheckBox(getContext());
+        check.setContentDescription(title);
+        check.setChecked(checked);
+        check.setButtonTintList(android.content.res.ColorStateList.valueOf(checked?accent:muted));
+        LinearLayout row=addSetting(title,detail,null,check::toggle);
+        row.addView(check);
+        check.setOnCheckedChangeListener((button,on)->{
+            options.edit().putBoolean(key,on).apply();
+            settingsPage(CATALOG);
+            refresh.run();
+        });
+    }
+
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(getContext(),dark?android.R.style.Theme_Material_Dialog_Alert:
+                android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
+
+    private void chooseTheme() {
+        dialog().setTitle("테마").setSingleChoiceItems(THEMES,options.getInt("theme",0),(d,i)->{
+            d.dismiss();
+            options.edit().putInt("theme",i).apply();
+            applyTheme();
+        }).setNegativeButton("취소",null).show();
+    }
+
+    void applyTheme() {
+        dark=owner.applyNativeTheme();
+        int oldInk=ink,oldMuted=muted,oldAccent=accent;
+        ink=dark?0xfffafafa:0xff1a1a1a;
+        muted=dark?0xffa8aeb8:0xff616773;
+        accent=dark?0xff72abff:0xff0066ff;
+        setBackgroundColor(dark?0xff191a1c:Color.WHITE);
+        recolor(content,oldInk,oldMuted,oldAccent);
+        ((BaseAdapter)list.getAdapter()).notifyDataSetChanged();
+        if(settings.getVisibility()==VISIBLE)settingsPage(page);
+    }
+    private void recolor(View view,int oldInk,int oldMuted,int oldAccent) {
+        if(view instanceof TextView) {
+            TextView t=(TextView)view;
+            int color=t.getCurrentTextColor();
+            if(color==oldInk)t.setTextColor(ink);
+            else if(color==oldMuted)t.setTextColor(muted);
+            else if(color==oldAccent)t.setTextColor(accent);
+        } else if(view instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)recolor(group.getChildAt(i),oldInk,oldMuted,oldAccent);
+        }
+    }
+
     private void confirm(boolean clear) {
-        new AlertDialog.Builder(getContext()).setTitle(clear?"사용 기록을 삭제할까요?":"설정을 초기화할까요?")
+        dialog().setTitle(clear?"사용 기록을 삭제할까요?":"설정을 초기화할까요?")
                 .setMessage(clear?"재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기는 유지됩니다.":
-                        "설정을 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.")
+                        "테마, 목록, 보기 및 정렬 설정을 초기화합니다. 사용 기록과 즐겨찾기는 유지됩니다.")
                 .setNegativeButton("취소",null).setPositiveButton(clear?"기록 삭제":"초기화",(d,i)->{
                     updateOptions(options,clear);
                     // Apply the change to the bundled UI if the device upgrades WebView later.
                     options.edit().putInt("webChanges",options.getInt("webChanges",0)|(clear?1:2)).apply();
-                    if(clear)sortRows();else applySort(0,false);
+                    if(clear)sortRows();
+                    else {
+                        applyTheme();
+                        applySort(0,false);
+                        refresh.run();
+                    }
                     Toast.makeText(getContext(),clear?"사용 기록을 삭제했습니다":"설정을 초기화했습니다",Toast.LENGTH_SHORT).show();
                 }).show();
     }
+
     static void updateOptions(SharedPreferences options,boolean clear) {
         SharedPreferences.Editor edit=options.edit();
         if(clear) {
             for(String key:options.getAll().keySet())
                 if(key.startsWith("seen:") || key.startsWith("status:"))edit.remove(key);
-        } else edit.remove("sort").remove("ascending");
+        } else edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia");
         edit.apply();
     }
     void discardDeleted(String key) {
@@ -303,7 +406,7 @@ final class BasicLibrary extends LinearLayout {
 
     private void chooseSort() {
         int[] selected={sort};
-        new AlertDialog.Builder(getContext()).setTitle("정렬 기준")
+        dialog().setTitle("정렬 기준")
             .setSingleChoiceItems(KEYS,sort,(dialog,i)->selected[0]=i)
             .setNeutralButton("취소",null)
             .setNegativeButton("오름차순 ↑",(dialog,i)->applySort(selected[0],true))
@@ -367,7 +470,7 @@ final class BasicLibrary extends LinearLayout {
     private TextView action(String name,Runnable onClick) {
         TextView t=text(name,14,Color.WHITE,true);
         GradientDrawable bg=new GradientDrawable();
-        bg.setCornerRadius(dp(6));bg.setColor(BLUE);
+        bg.setCornerRadius(dp(6));bg.setColor(0xff0066ff);
         t.setBackground(bg);t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(42));t.setPadding(dp(14),0,dp(14),0);
         t.setOnClickListener(v->onClick.run());
@@ -389,8 +492,8 @@ final class BasicLibrary extends LinearLayout {
             LinearLayout info=new LinearLayout(getContext());
             info.setOrientation(VERTICAL);
             info.setPadding(dp(14),0,0,0);
-            name=text("",16,INK,true);
-            detail=text("",13,MUTED,false);
+            name=text("",16,ink,true);
+            detail=text("",13,muted,false);
             for(TextView label:new TextView[]{name,detail}) {
                 label.setSingleLine();label.setEllipsize(TextUtils.TruncateAt.END);
                 info.addView(label);
@@ -400,8 +503,9 @@ final class BasicLibrary extends LinearLayout {
         void bind(JSONObject item) {
             String id=item.optString("id");
             boolean active=key(item).equals(selected);
-            setBackgroundColor(active?0xffedf4ff:Color.WHITE);
-            name.setTextColor(active?BLUE:INK);
+            setBackgroundColor(active?(dark?0xff173360:0xffedf4ff):Color.TRANSPARENT);
+            detail.setTextColor(muted);
+            name.setTextColor(active?accent:ink);
             name.setText(item.optString("name"));
             int seconds=item.optInt("duration");
             String folder=item.optString("folder");
