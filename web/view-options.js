@@ -28,6 +28,33 @@ function parentPath(path) {
   return parent ? parent+'/' : null;
 }
 
+// These preferences affect visibility. Keep them through a playback/settings reset.
+const pinned=new Set(),excluded=new Set();
+function loadFolderOptions() {
+  let options=readLocal('folder-options');
+  if(android?.folderOptions) {
+    try {
+      const native=JSON.parse(android.folderOptions());
+      if(record(native))options=native;
+    } catch {toast('폴더 설정을 불러오지 못했습니다.')}
+  }
+  for(const [paths,dest] of [[options.pinned,pinned],[options.excluded,excluded]]) {
+    if(Array.isArray(paths))for(const path of paths)
+      if(typeof path==='string' && path.endsWith('/'))dest.add(path);
+  }
+}
+function saveFolderOptions() {
+  const options={pinned:[...pinned],excluded:[...excluded]};
+  writeLocal('folder-options',options);
+  android?.setFolderOptions?.(JSON.stringify(options));
+}
+function excludedPath(path) {
+  if(!excluded.size)return false;
+  for(let i=path.indexOf('/');i>=0;i=path.indexOf('/',i+1))
+    if(excluded.has(path.slice(0,i+1)))return true;
+  return false;
+}
+
 function compare(a,b) {
   const key=sorts[sort][4], x=key(a), y=key(b);
   // Keep unavailable data (e.g. never played) last in either direction.
@@ -66,13 +93,13 @@ function browse(items) {
       g.status=v.status;
     }
   }
-  return {files,groups:[...groups.values()].sort(compare)};
+  return {files,groups:[...groups.values()].sort((a,b)=>Number(pinned.has(b.path))-Number(pinned.has(a.path)) || compare(a,b))};
 }
 function folderCard(group) {
   const detail=[`동영상 ${group.count}개`,display.size?size(group.size):'',prefs.flat?group.path:''];
   return `<button class="entry folder" data-action="folder" data-folder="${escapeHtml(group.path)}">
     ${display.thumb?`<div class="thumb">${icon('Folder',36)}<img loading="lazy" alt="" src="${escapeHtml(group.cover)}"></div>`:''}
-    <div class="details"><strong>${icon('Folder',18,true)}${escapeHtml(group.name)}</strong>
+    <div class="details"><strong>${pinned.has(group.path)?`<span title="상단 고정됨">${icon('Pin',18,true)}</span>`:icon('Folder',18,true)}${escapeHtml(group.name)}</strong>
     <small>${detail.filter(Boolean).map(escapeHtml).join('<em>·</em>')}</small></div></button>`;
 }
 function metadata(v) {
@@ -144,6 +171,14 @@ function setFolder(path) {
   updateRates(oldRates,oldFolder);
 }
 function moveFolderSort(from,to) {
+  let changed=false;
+  for(const paths of [pinned,excluded])for(const key of [...paths]) {
+    if(!key.startsWith(from))continue;
+    paths.delete(key);
+    if(to)paths.add(to+key.slice(from.length));
+    changed=true;
+  }
+  if(changed)saveFolderOptions();
   if(!prefs.folderSort)return;
   for(const [key,value] of Object.entries(prefs.folderSort)) {
     if(!key.startsWith(from))continue;

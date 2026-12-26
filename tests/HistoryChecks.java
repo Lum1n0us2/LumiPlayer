@@ -19,7 +19,7 @@ final class HistoryChecks {
                 new Class<?>[]{SharedPreferences.class},(proxy,method,args)->switch(method.getName()) {
                     case "contains" -> disk.containsKey(args[0]);
                     case "getAll" -> new HashMap<>(disk);
-                    case "getInt","getBoolean","getLong" -> disk.getOrDefault(args[0],args[1]);
+                    case "getInt","getBoolean","getLong","getFloat","getString","getStringSet" -> disk.getOrDefault(args[0],args[1]);
                     case "edit" -> editor();
                     default -> throw new AssertionError(method.getName());
                 });
@@ -29,7 +29,7 @@ final class HistoryChecks {
         Map<String,Object> changes=new HashMap<>();
         return (SharedPreferences.Editor)Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{SharedPreferences.Editor.class},(proxy,method,args)->switch(method.getName()) {
-                    case "putInt","putBoolean","putLong" -> {changes.put((String)args[0],args[1]);yield proxy;}
+                    case "putInt","putBoolean","putLong","putFloat","putString","putStringSet" -> {changes.put((String)args[0],args[1]);yield proxy;}
                     case "remove" -> {changes.put((String)args[0],null);yield proxy;}
                     case "commit","apply" -> {
                         writes++;
@@ -38,6 +38,39 @@ final class HistoryChecks {
                     }
                     default -> throw new AssertionError(method.getName());
                 });
+    }
+
+    private void checkFileChanges(SharedPreferences prefs) throws Exception {
+        disk.put("bookmarks:d1",Set.of("5678","8000"));
+        disk.put("position:d1",12506);
+        disk.put("status:d1",2);
+        disk.put("aspect:d1",1);
+        disk.put("speed:d1",1.25f);
+        disk.put("caption:sync:d1",-150);
+        disk.put("seen:d1",990L);
+        VideoState.move(prefs,"d1","renamed");
+        String first=VideoState.changes(prefs);
+        VideoState.move(prefs,"renamed","dest");
+        VideoState.move(prefs,"dest","m17_1000");
+        VideoState.acknowledge(prefs,first);
+        String pending=VideoState.changes(preferences());
+        assert new org.json.JSONArray(pending).length()==3;
+        assert prefs.getStringSet("bookmarks:m17_1000",Set.of()).equals(Set.of("5678","8000"));
+        assert PlaybackHistory.position(prefs,"m17_1000")==12506;
+        assert PlaybackHistory.status(prefs,"m17_1000")==2;
+        assert prefs.getInt("aspect:m17_1000",0)==1;
+        assert prefs.getFloat("speed:m17_1000",1)==1.25f;
+        assert prefs.getInt("caption:sync:m17_1000",0)==-150;
+        assert prefs.getLong("seen:m17_1000",0)==990L;
+        for(String id:new String[]{"d1","renamed","dest","copy"}) {
+            assert !prefs.contains("bookmarks:"+id);
+            assert !prefs.contains("position:"+id);
+        }
+        VideoState.acknowledge(prefs,pending);
+        assert VideoState.changes(prefs).equals("[]");
+        VideoState.move(prefs,"m17_1000","");
+        assert !prefs.contains("bookmarks:m17_1000") && !prefs.contains("position:m17_1000");
+        System.out.println("Rename, verified move, provider indexing and pending WebView state changes passed.");
     }
 
     private void check(boolean json) throws Exception {
@@ -101,6 +134,7 @@ final class HistoryChecks {
         assert PlaybackIssue.classify(4005,null)==PlaybackIssue.FORMAT;
         assert PlaybackIssue.classify(4003,null)==PlaybackIssue.UNKNOWN;
         assert PlaybackIssue.classify(0,null)==PlaybackIssue.UNKNOWN;
+        if(json)checkFileChanges(prefs);
         System.out.println("Resume offsets, duplicate checkpoints, upgrade, bookmarks, clearing and error recovery passed.");
     }
 

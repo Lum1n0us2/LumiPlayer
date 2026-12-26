@@ -632,12 +632,14 @@ async function importFile(f) {
     if(previous) {
       URL.revokeObjectURL(previous.src);
       previous.src=src;
+      previous.file=f;
       return previous;
     }
     const c=document.createElement('canvas');
     c.width=Math.min(1280,probe.videoWidth);c.height=c.width*probe.videoHeight/probe.videoWidth;
     c.getContext('2d').drawImage(probe,0,0,c.width,c.height);
     const item=indexVideo({id,src,thumb:c.toDataURL('image/jpeg',.86),name:f.name,duration:probe.duration,size:f.size,modified:f.lastModified,width:probe.videoWidth,height:probe.videoHeight,mime:f.type,folder:'불러온 파일',path:'불러온 파일/'});
+    item.file=f;
     videos.unshift(item);
     return item;
   }catch(error){
@@ -657,6 +659,7 @@ $('#file').onchange=e=>{
 };
 render();
 if(android){
+  applyFileChanges();
   loadHistory();
   document.body.classList.add('native');video.hidden=true;
   const refresh=$('.actions [data-action=open]');

@@ -88,7 +88,7 @@ body:has(#shade:not([hidden])){overflow:hidden}
 #shade.menu{background:none}
 .menu #panel{position:absolute;padding:6px;width:198px;box-shadow:0 2px 8px #181a2014}
 #panel>button{width:100%;justify-content:flex-start;padding:0 10px;font-size:15px;min-height:46px;gap:12px}
-#panel>button svg:last-child{margin-left:auto}
+#panel>button svg:last-child:not(:first-child){margin-left:auto}
 .dialogTitle{justify-content:space-between;margin:0 -10px 16px 0}
 .themes{display:grid;gap:4px;margin:0 -8px}
 .themes button{justify-content:flex-start;gap:14px;padding:0 14px;min-height:50px;font-size:16px}
@@ -101,7 +101,7 @@ body:has(#shade:not([hidden])){overflow:hidden}
 dl{display:grid;grid-template-columns:auto 1fr;gap:10px;font-size:14px}
 dt{color:var(--muted)}
 dd{text-align:right;margin-left:12px}
-#toast{position:fixed;z-index:500;bottom:100px;left:50%;transform:translateX(-50%);color:white;background:#25262b;padding:12px 18px;border-radius:6px;white-space:nowrap;font-size:14px}
+#toast{position:fixed;z-index:500;bottom:100px;left:50%;transform:translateX(-50%);color:white;background:#25262b;padding:12px 18px;border-radius:6px;width:max-content;max-width:calc(100% - 32px);text-align:center;pointer-events:none;font-size:14px}
 .playing{overflow:hidden;background:#101114}
 .playing #library{visibility:hidden}
 #player{overflow:hidden;background:#101114;color:#fff;touch-action:none;user-select:none}
@@ -350,13 +350,23 @@ h1{font-size:23px}
 .check svg{stroke-width:3}
 .compact .selected{padding-left:38px}
 .compact .check{top:calc(50% - 12px)}
-#selectionBar{position:fixed;z-index:120;bottom:18px;left:50%;transform:translateX(-50%);width:min(480px,100%);display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--bg);border:1px solid var(--border);border-radius:10px}
-#selectionBar strong{margin-right:auto;font-size:15px}
-#selectionBar button{flex:none;min-height:46px;padding:0 10px;font-size:15px}
-#selectionBar svg{width:19px}
+.selecting main{padding-bottom:calc(160px + env(safe-area-inset-bottom))}
+.selecting .more{visibility:hidden}
+#selectionBar{position:fixed;z-index:120;bottom:18px;left:50%;transform:translateX(-50%);width:min(460px,100%);padding:0 12px 6px;background:var(--bg);border:1px solid var(--border);border-radius:10px;box-shadow:0 2px 20px #0001}
+.selectionSummary,.selectionActions{display:flex;align-items:center}
+.selectionSummary{border-bottom:1px solid var(--border);gap:8px}
+#selectionBar strong{margin-right:auto;font-size:15px;font-variant-numeric:tabular-nums;white-space:normal}
+.selectionSummary button{min-height:44px;flex:none}
+.selectionSummary button:last-child{color:var(--tint);font-size:14px;font-weight:600;padding:0 8px}
+.selectionActions button{flex:1;flex-direction:column;gap:3px;font-size:13px;min-height:60px}
+#selectionBar svg{width:20px;height:20px}
 #selectionBar [data-action=delete]{color:#d93642}
 .dark #selectionBar [data-action=delete]{color:#ff8383}
-#newName{border:1px solid var(--border);border-radius:6px;padding:10px;width:100%;margin-bottom:8px}
+#newName,.transfer select,.transfer input{border:1px solid var(--border);border-radius:6px;padding:10px;width:100%;margin-bottom:8px;background:var(--bg);color:var(--ink);font:inherit}
+.transfer label{display:block;color:var(--muted);font-size:14px;margin-top:8px}
+.transfer input,.transfer select{margin-top:4px;color:var(--ink);font-size:16px}
+.restoreRow{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding:6px 0;overflow-wrap:anywhere;word-break:break-all}
+.restoreRow button{color:var(--tint);flex:none;min-height:44px}
 #panel [role=alert]{color:#d93642;font-size:14px}
 #settingsPage .wrap{max-width:700px}
 #settingsPage .toolbar{gap:12px}
@@ -374,8 +384,7 @@ h1{font-size:23px}
 label.setting{cursor:pointer}
 @media(max-width:767px){
   .selecting nav{visibility:hidden}
-  #selectionBar{bottom:0;border-width:1px 0 0;border-radius:0;gap:4px;padding:6px 10px calc(6px + env(safe-area-inset-bottom))}
-  #selectionBar button{min-height:52px;padding:0 8px;gap:5px;font-size:14px}
+  #selectionBar{bottom:0;border-width:1px 0 0;border-radius:0;padding:0 8px calc(4px + env(safe-area-inset-bottom))}
   #selectionBar strong{font-size:14px}
   #selectionBar [data-action=deselect]{padding:0}
   .setting{padding:10px 3px;min-height:52px;gap:12px}

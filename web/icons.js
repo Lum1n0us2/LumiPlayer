@@ -1,5 +1,10 @@
 // Lucide icons, see LICENSE-lucide.txt
 const paths={
+  "Copy": "<rect x='8' y='8' width='13' height='13' rx='2'/><path d='M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1'/>",
+  "Move": "<path d='M22 9V7a2 2 0 0 0-2-2h-8L9 2H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7M12 14h10m-4-4 4 4-4 4'/>",
+  "Share": "<circle cx='18' cy='5' r='3'/><circle cx='18' cy='19' r='3'/><circle cx='6' cy='12' r='3'/><path d='m8.6 10.5 6.8-4m-6.8 7 6.8 4'/>",
+  "Pin": "<path d='M6 3h12l-2 2v5l3 4v1H5v-1l3-4V5zM12 15v7'/>",
+  "Exclude": "<circle cx='12' cy='12' r='9'/><path d='M8 12h8'/>",
   "Captions": "<rect x='2' y='4' width='20' height='16' rx='2'/><path d='M10 10Q6 7 6 12T10 14M18 10Q14 7 14 12T18 14'/>",
   "Lock": "<rect x='4' y='10' width='16' height='11' rx='2'/><path d='M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2'/>",
   "FastForward": "<path d='m3 5 9 7-9 7zM12 5l9 7-9 7z'/>",

@@ -16,7 +16,8 @@ function date(ms) {
   return ms ? `${d.getFullYear()}.${pad(d.getMonth()+1)}.${pad(d.getDate())}` : '';
 }
 function size(bytes) {
-  if (!bytes) return '';
+  if (!bytes || bytes<0) return '';
+  if (bytes<1024) return bytes+' B';
   const i = bytes>=1073741824 ? 3 : bytes>=1048576 ? 2 : 1;
   return Number((bytes/1024**i).toFixed(1))+' '+['','KB','MB','GB'][i];
 }
@@ -38,9 +39,11 @@ function writeLocal(key,data) {
   try {
     if(data===undefined)localStorage.removeItem(key);
     else localStorage.setItem(key,JSON.stringify(data));
+    return true;
   } catch {
     if(!storageWarning)toast('저장 공간을 확인해 주세요. 일부 변경 사항을 저장하지 못했습니다.');
     storageWarning=true;
+    return false;
   }
 }
 const prefs=readLocal('preferences');
@@ -129,6 +132,7 @@ function toast(message) {
 }
 // A hidden ancestor hides its entire subtree, including matches in search and favorites.
 function listed(v) {
+  if(excludedPath(v.path))return false;
   if(prefs.nomedia!==false && v.nomedia)return false;
   return !!prefs.showHidden || (!v.name.startsWith('.') && !/(^|\/)\./.test(v.path));
 }
@@ -178,7 +182,7 @@ function empty(symbol,message,action='',label='') {
   return `<div class="empty">${icon(symbol,46)}<h3>${message}</h3>${action?`<button class="primary" data-action="${action}">${label}</button>`:''}</div>`;
 }
 const pageSize=72;
-let displayedGroups=[],drawn=0,viewKey='',searchTimer;
+let displayedGroups=[],resultVideos=[],drawn=0,viewKey='',searchTimer;
 const moreItems=$('#moreItems');
 const moreObserver=new IntersectionObserver(entries=>{
   if(entries.some(entry=>entry.isIntersecting) && !moreItems.hidden && !current)loadMore();
@@ -196,6 +200,7 @@ function loadMore() {
   const fragment=document.createDocumentFragment();
   while(drawn<end)fragment.append(makeCard(cardAt(drawn++)));
   $('#items').append(fragment);
+  if(selected.size)syncSelection();
   updateMore();
 }
 // Each parent keeps its own anchor even when a child uses a different sort order.
@@ -270,7 +275,7 @@ function renderPage(box,groups,files,query) {
 const normalized=name=>name.normalize('NFC').toLowerCase();
 const searchNames=new WeakMap();
 function matchName(v,query) {
-  if(!searchNames.has(v))searchNames.set(v,normalized(v.name));
+  if(!searchNames.has(v))searchNames.set(v,normalized(v.name+'\n'+v.path));
   return searchNames.get(v).includes(query);
 }
 let previousQuery='';
@@ -284,6 +289,7 @@ function render(refine=false) {
     videos.filter(v=>listed(v) && (!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
       && (tab!==2 || v.favorite) && (!query || matchName(v,query)));
   previousQuery=query;
+  resultVideos=items;
   const {groups,files}=browse(items);
   if(!narrow)files.sort(compare);
   const label=query?'검색 결과':folder?escapeHtml(pathName(folder)):['폴더','모든 동영상','즐겨찾기'][tab];
@@ -397,7 +403,7 @@ function back() {
   else if(current && full)playerAction("fullscreen");
   else if(current)exitPlayer();
   else if(!$('#settingsPage').hidden) closeSettings();
-  else if(selected) selectEntry(null);
+  else if(selected.size) selectEntry(null);
   else if(!$('#searchBox').hidden) closeSearch();
   else if(folder) {upFolder();render()}
   else if(tab) navigate(0);
@@ -407,6 +413,7 @@ function closeSearch() {
   $('#search').value=''; $('#searchBox').hidden=true; render();
 }
 $('#search').oninput=()=>{
+  if(selected.size)selectEntry(null);
   clearTimeout(searchTimer);
   if(videos.length<=300)return render();
   searchTimer=setTimeout(()=>render(true),110);
@@ -417,7 +424,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-action]');
   if(!b)return;
   const a=b.dataset.action, i=Number(b.dataset.i),v=byId(b.closest('[data-id]')?.dataset.id);
-  if(selected && !b.closest('#selectionBar')) {
+  if(selected.size && !b.closest('#selectionBar,#panel') && a!=='more-items') {
     if(b.matches('.entry')) return selectEntry(b);
     selectEntry(null);
   }
@@ -450,8 +457,13 @@ document.addEventListener('click',e=>{
     case 'theme': prefs.theme=i; applyTheme(); return saveSettings();
     case 'clear': case 'reset': return confirmSettings(a);
     case 'confirm': return updateSettings(b.dataset.option);
+    case 'excluded-folders': return excludedFolders();
+    case 'restore-folder': return restoreExcluded(b.dataset.path);
     case 'deselect': return selectEntry(null);
-    case 'rename': case 'delete': return editSelected(a==='delete');
+    case 'select-all': return selectAll();
+    case 'selection-more': return selectionMenu(b);
+    case 'pin': case 'exclude': case 'remove': case 'rename':
+    case 'move': case 'copy': case 'share': case 'delete': return editSelected(a);
     case 'more':
       menuVideo=v;
       return panel(`<button data-action="favorite">${icon('Heart',18,v.favorite)}즐겨찾기 ${v.favorite?'해제':'추가'}</button><button data-action="info">${icon('Info',18)}파일 정보</button>`,b);

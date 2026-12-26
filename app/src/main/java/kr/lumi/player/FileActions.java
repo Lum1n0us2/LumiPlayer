@@ -25,7 +25,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.Executor;
-import java.util.function.Consumer;
+import java.util.List;
 
 /** A single consent flow shared by both library views. No path received from JS
  * is ever used as a filesystem path or a document grant. */
@@ -37,12 +37,13 @@ final class FileActions {
     private final VideoLibrary library;
     private final ContentResolver resolver;
     private final Executor worker;
-    private final Consumer<String> refresh;
+    private final Runnable refresh;
+    private FileBatch batch;
     private VideoLibrary.Target target;
     private String key, newName;
-    private boolean deleting;
 
-    FileActions(MainActivity owner, VideoLibrary library, Executor worker, Consumer<String> refresh) {
+
+    FileActions(MainActivity owner, VideoLibrary library, Executor worker, Runnable refresh) {
         this.owner=owner;
         this.library=library;
         this.worker=worker;
@@ -50,7 +51,14 @@ final class FileActions {
         resolver=owner.getContentResolver();
     }
 
-    boolean busy() {return target!=null;}
+    boolean busy() {return target!=null || batch!=null;}
+    void destroy() {if(batch!=null)batch.destroy();}
+
+    void batch(String action,List<String> ids,boolean folder) {
+        if(busy() || owner.isFinishing() || owner.isDestroyed())return;
+        batch=new FileBatch(owner,library,worker,()->{batch=null;refresh.run();});
+        batch.start(action,ids,folder);
+    }
 
     void edit(boolean folder,String id,boolean delete) {
         if(busy() || id==null || owner.isFinishing() || owner.isDestroyed())return;
@@ -59,21 +67,16 @@ final class FileActions {
             message(folder?"저장소나 가상 폴더는 변경할 수 없습니다":"동영상을 찾을 수 없습니다");
             return;
         }
+        if(delete) {
+            if(folder)message("폴더 자체는 삭제할 수 없습니다");
+            else batch("delete",Collections.singletonList(id),false);
+            return;
+        }
         key=id;
         target=item;
-        deleting=delete;
         AlertDialog.Builder builder=new AlertDialog.Builder(owner)
                 .setNegativeButton("취소",(d,i)->cancel()).setOnCancelListener(d->cancel());
         String instruction=folder?"\n\n다음 화면에서 같은 폴더를 선택해 주세요.":"";
-        if(delete) {
-            String label=folder?item.path:item.path+item.name;
-            builder.setTitle(folder?"폴더를 삭제할까요?":"동영상을 삭제할까요?")
-                    .setMessage(label+"\n\n"+(folder?
-                            "하위 폴더와 동영상 이외의 파일도 모두 삭제됩니다.":"이 동영상이 기기에서 삭제됩니다.")
-                            +" 되돌릴 수 없습니다."+instruction)
-                    .setPositiveButton("삭제",(d,i)->authorize()).show();
-            return;
-        }
         int dot=folder?-1:item.name.lastIndexOf('.');
         String suffix=dot>0?item.name.substring(dot):"";
         EditText input=new EditText(owner);
@@ -115,16 +118,14 @@ final class FileActions {
                 pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),initial,TREE);
             } else if(!MediaStore.AUTHORITY.equals(target.uri.getAuthority())) {
                 if(!DocumentsContract.isDocumentUri(owner,target.uri)) {
-                    finish("이 제공업체의 파일은 변경할 수 없습니다",false);
+                    finish("이 제공업체의 파일은 변경할 수 없습니다");
                     return;
                 }
                 message("같은 동영상을 선택해 변경을 허용해 주세요");
                 pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*")
                         .addCategory(Intent.CATEGORY_OPENABLE),target.uri,DOCUMENT);
             } else if(Build.VERSION.SDK_INT>=30) {
-                // createDeleteRequest performs the deletion itself on approval.
-                consent(deleting?MediaStore.createDeleteRequest(resolver,Collections.singleton(target.uri))
-                        :MediaStore.createWriteRequest(resolver,Collections.singleton(target.uri)));
+                consent(MediaStore.createWriteRequest(resolver,Collections.singleton(target.uri)));
             } else if(Build.VERSION.SDK_INT<29 && owner.checkSelfPermission(WRITE)!=PackageManager.PERMISSION_GRANTED) {
                 owner.requestPermissions(new String[]{WRITE},LEGACY_WRITE);
             } else {
@@ -147,34 +148,35 @@ final class FileActions {
     }
 
     void permissionResult(int request,int[] results) {
-        if(request!=LEGACY_WRITE || !busy())return;
+        if(batch!=null){batch.permissionResult(request,results);return;}
+        if(request!=LEGACY_WRITE || target==null)return;
         if(results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED)changeMedia(true);
         else cancel();
     }
 
     void result(int request,int result,Intent data) {
-        if(!busy() || (request!=MEDIA_CONSENT && request!=TREE && request!=DOCUMENT))return;
+        if(batch!=null){batch.result(request,result,data);return;}
+        if(target==null || (request!=MEDIA_CONSENT && request!=TREE && request!=DOCUMENT))return;
         if(result!=Activity.RESULT_OK) {cancel();return;}
         if(request==MEDIA_CONSENT) {
-            if(deleting && Build.VERSION.SDK_INT>=30)success();
-            else changeMedia(true);
+            changeMedia(true);
             return;
         }
         Uri uri=data==null?null:data.getData();
         if(uri==null || (data.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0) {
-            finish("변경 권한을 받지 못했습니다",false);
+            finish("변경 권한을 받지 못했습니다");
             return;
         }
         try {
             if(request==TREE) {
                 if(!STORAGE.equals(uri.getAuthority()) || !DocumentsContract.isTreeUri(uri)
                         || !matchesDirectory(target.documentId,DocumentsContract.getTreeDocumentId(uri))) {
-                    finish("선택한 폴더가 달라 변경하지 않았습니다",false);
+                    finish("선택한 폴더가 달라 변경하지 않았습니다");
                     return;
                 }
                 uri=DocumentsContract.buildDocumentUriUsingTree(uri,DocumentsContract.getTreeDocumentId(uri));
-            } else if(!uri.equals(target.uri)) {
-                finish("선택한 동영상이 달라 변경하지 않았습니다",false);
+            } else if(!library.sameDocument(target.uri,uri)) {
+                finish("선택한 동영상이 달라 변경하지 않았습니다");
                 return;
             }
             changeDocument(uri);
@@ -193,14 +195,9 @@ final class FileActions {
     private void changeDocument(Uri uri) {
         worker.execute(()->{
             try {
-                Uri updated=null;
-                if(deleting) {
-                    if(!DocumentsContract.deleteDocument(resolver,uri))throw new IOException();
-                } else {
-                    updated=DocumentsContract.renameDocument(resolver,uri,newName);
-                    if(updated==null)throw new IOException();
-                }
-                if(target.uri!=null)library.documentChanged(uri,updated);
+                Uri updated=DocumentsContract.renameDocument(resolver,uri,newName);
+                if(updated==null)throw new IOException();
+                if(target.uri!=null)library.renamed(key,target.uri,updated);
                 owner.runOnUiThread(this::success);
             } catch(IOException | RuntimeException e) {owner.runOnUiThread(this::failure);}
         });
@@ -209,14 +206,9 @@ final class FileActions {
     private void changeMedia(boolean granted) {
         worker.execute(()->{
             try {
-                int count;
-                if(deleting) count=resolver.delete(target.uri,null,null);
-                else {
-                    ContentValues values=new ContentValues();
-                    values.put(Media.DISPLAY_NAME,newName);
-                    if(Build.VERSION.SDK_INT<29)count=renameLegacy(values);
-                    else count=resolver.update(target.uri,values,null,null);
-                }
+                ContentValues values=new ContentValues();
+                values.put(Media.DISPLAY_NAME,newName);
+                int count=Build.VERSION.SDK_INT<29?renameLegacy(values):resolver.update(target.uri,values,null,null);
                 if(count!=1)throw new IOException();
                 owner.runOnUiThread(this::success);
             } catch(IOException | RuntimeException e) {
@@ -245,19 +237,19 @@ final class FileActions {
     }
 
     private void message(String text) {Toast.makeText(owner,text,Toast.LENGTH_SHORT).show();}
-    private void cancel() {finish(null,false);}
+    private void cancel() {finish(null);}
     private void success() {
-        if(target.uri==null && !deleting) {
+        if(target.uri==null) {
             String parent=key.substring(0,key.lastIndexOf('/',key.length()-2)+1);
             owner.moveFolderSort(key,parent+newName+"/");
         }
-        finish(deleting?"삭제했습니다":"이름을 변경했습니다",deleting);
+        finish("이름을 변경했습니다");
     }
-    private void failure() {finish("변경할 수 없습니다. 파일과 저장소 권한을 확인해 주세요.",false);}
-    private void finish(String text,boolean deleted) {
+    private void failure() {finish("변경할 수 없습니다. 파일과 저장소 권한을 확인해 주세요.");}
+    private void finish(String text) {
         target=null;
         if(owner.isDestroyed() || owner.isFinishing())return;
         if(text!=null)message(text);
-        refresh.accept(deleted?key:null);
+        refresh.run();
     }
 }

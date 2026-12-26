@@ -79,7 +79,7 @@ with sync_playwright() as p:
     expect(loc("#settingsPage h2")).to_have_text("목록")
     expect(loc("#nomedia")).to_be_checked()
     expect(loc("#showHidden")).not_to_be_checked()
-    expect(loc("#settingsCatalog > *")).to_have_count(6)
+    expect(loc("#settingsCatalog > *")).to_have_count(7)
     assert loc("#settingsCatalog input").evaluate_all("inputs=>inputs.map(i=>i.id)") == [
         "nomedia", "showHidden", "autoResume", "autoNext", "backgroundAudio", "resumeAfterInterruption"
     ]

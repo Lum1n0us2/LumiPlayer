@@ -66,6 +66,7 @@ with sync_playwright() as p:
     page.keyboard.press("Escape")
     expect(loc("#selectionBar")).to_be_hidden()
     hold(trip)
+    click("selection-more")
     click("rename")
     for invalid in ["/tmp", "..", "Trips"]:
         loc("#newName").fill(invalid)
@@ -81,6 +82,7 @@ with sync_playwright() as p:
     expect(loc(".card")).to_have_count(2)
     first = '[data-id=a].card .entry'
     hold(first)
+    click("selection-more")
     click("rename")
     expect(loc("#newName")).to_have_value("첫 영상")
     loc("#newName").fill("새 영상")
@@ -104,7 +106,8 @@ with sync_playwright() as p:
     expect(loc(".card")).to_have_count(5)
     hold(first, touch=True)
     loc('[data-id=b] .entry').click()
-    expect(loc('#selectionBar strong')).to_have_text("두 번째.mp4")
+    expect(loc("#selectionBar strong")).to_contain_text("동영상 2개")
+    expect(loc(".selected")).to_have_count(2)
     click("deselect")
     click("list")
     click("more")
@@ -122,7 +125,7 @@ with sync_playwright() as p:
     expect(loc("#settingsPage .setting:visible")).to_have_count(2)
     click("general")
     expect(loc("#settingsGeneral .setting")).to_have_count(6)
-    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 1.0.2 (v16)")
+    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 1.0.3 (v17)")
     assert loc("#settingsGeneral .setting").last.evaluate("el=>!el.matches('button,a')")
     click("choose-theme")
     loc('[data-action=theme]').nth(2).click()
@@ -151,17 +154,19 @@ with sync_playwright() as p:
     # The packaged UI uses immutable library keys, not user-supplied file paths.
     page.add_init_script("""window.Lumi={
         theme(){},initialize(){},edit(...args){window.requested=args},
+        batch(action,ids,folder){window.requested=[action,JSON.parse(ids),folder]},
         updateSettings(clear){window.cleared=clear}
     }""")
     page.reload()
     page.evaluate("data=>libraryLoaded(data,'full')", fixtures)
     hold('[data-folder="Movies/"]')
+    click("selection-more")
     click("rename")
     assert page.evaluate("requested") == [True, "Movies/", False]
     loc("nav button").nth(1).click()
     hold(first)
     click("delete")
-    assert page.evaluate("requested") == [False, "a", True]
+    assert page.evaluate("requested") == ["delete", ["a"], False]
     assert page.evaluate("!!byId('a')")
     click("settings")
     click("general")

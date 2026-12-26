@@ -111,26 +111,7 @@ public final class MainActivity extends Activity {
         options=getSharedPreferences("basicLibrary",0);
         PlaybackHistory.upgrade(options);
         library=new VideoLibrary(getApplicationContext());
-        files=new FileActions(this,library,worker,deleted->{
-            if(deleted!=null) {
-                SharedPreferences.Editor edit=options.edit();
-                for(String key:options.getAll().keySet()) {
-                    if(deleted.endsWith("/") && key.startsWith("folderSort:"+deleted))edit.remove(key);
-                    if(!key.startsWith("aspect:") && !key.startsWith("caption:sync:")
-                            && !key.startsWith("speed:") && !key.startsWith("bookmarks:")
-                            && !key.startsWith("position:") && !key.startsWith("status:")
-                            && !key.startsWith("seen:"))continue;
-                    String id=key.substring(key.lastIndexOf(':')+1);
-                    VideoLibrary.Target item=library.target(id);
-                    if(id.equals(deleted) || (deleted.endsWith("/") && item!=null && item.path.startsWith(deleted)))
-                        edit.remove(key);
-                }
-                edit.apply();
-                if(basic!=null)basic.discardDeleted(deleted);
-                else js("discardDeleted("+JSONObject.quote(deleted)+")");
-            }
-            scan(null);
-        });
+        files=new FileActions(this,library,worker,()->scan(null));
         root=new FrameLayout(this);
         setContentView(root);
         bound=bindService(new Intent(this,PlaybackService.class),connection,BIND_AUTO_CREATE);
@@ -179,7 +160,30 @@ public final class MainActivity extends Activity {
         browser.loadUrl(ORIGIN+"index.html");
     }
 
+    JSONObject folderOptions() {
+        try {return new JSONObject(options.getString("folderOptions","{\"pinned\":[],\"excluded\":[]}"));}
+        catch(org.json.JSONException invalid) {return new JSONObject();}
+    }
+
+    void setFolderOptions(JSONObject settings) {
+        if(settings.optJSONArray("pinned")!=null && settings.optJSONArray("excluded")!=null)
+            options.edit().putString("folderOptions",settings.toString()).apply();
+    }
+
     void moveFolderSort(String from,String to) {
+        JSONObject folders=folderOptions();
+        for(String group:new String[]{"pinned","excluded"}) {
+            JSONArray paths=folders.optJSONArray(group);
+            if(paths==null)continue;
+            for(int i=0;i<paths.length();i++) {
+                String path=paths.optString(i);
+                if(path.startsWith(from)) {
+                    try {paths.put(i,to+path.substring(from.length()));}
+                    catch(org.json.JSONException invalid) {throw new IllegalStateException(invalid);}
+                }
+            }
+        }
+        setFolderOptions(folders);
         SharedPreferences.Editor edit=options.edit();
         String prefix="folderSort:"+from;
         for(String key:options.getAll().keySet()) {
@@ -277,6 +281,7 @@ public final class MainActivity extends Activity {
     }
     private void scan(Uri picked) {scan(picked,true);}
     private void scan(Uri picked,boolean verify) {
+        if(files.busy()){dirty=true;return;}
         scannedOnResume=true;
         dirty=false;
         ui.removeCallbacks(refreshChanges);
@@ -382,7 +387,7 @@ public final class MainActivity extends Activity {
                 if(changed)basic.show(rows,access);
                 if(playId!=null)requestBasicVideo(playId);
             } else {
-                String code=message;
+                String code=(options.contains("fileChanges")?"applyFileChanges();":"")+message;
                 if(playId!=null)code+=";navigate(1);playVideo(byId("+JSONObject.quote(playId)+"))";
                 if(!code.isEmpty())js(code);
             }
@@ -468,6 +473,21 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void edit(boolean folder,String key,boolean delete) {
             ui.post(()->{if(video==null && active)files.edit(folder,key,delete);});
+        }
+        @JavascriptInterface public String takeFileChanges() {return VideoState.changes(options);}
+        @JavascriptInterface public void savedFileChanges(String changes) {VideoState.acknowledge(options,changes);}
+        @JavascriptInterface public String folderOptions() {return MainActivity.this.folderOptions().toString();}
+        @JavascriptInterface public void setFolderOptions(String data) {
+            try { MainActivity.this.setFolderOptions(new JSONObject(data)); }
+            catch(org.json.JSONException ignored) {}
+        }
+        @JavascriptInterface public void batch(String action,String selection,boolean includesFolder) {
+            ArrayList<String> ids=new ArrayList<>();
+            try {
+                JSONArray selected=new JSONArray(selection);
+                for(int i=0;i<selected.length();i++)ids.add(selected.getString(i));
+            } catch(org.json.JSONException invalid) {return;}
+            ui.post(()->{if(active && video==null)files.batch(action,ids,includesFolder);});
         }
         @JavascriptInterface public boolean importHistory(String records) {
             return PlaybackHistory.importWeb(options,records);
@@ -1072,6 +1092,7 @@ public final class MainActivity extends Activity {
         if(bound)unbindService(connection);
         generation++;
         if(watching)getContentResolver().unregisterContentObserver(changes);
+        files.destroy();
         worker.shutdownNow();
         images.shutdownNow();
         subtitles.shutdownNow();

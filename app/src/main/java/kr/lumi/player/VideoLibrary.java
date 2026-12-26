@@ -5,6 +5,7 @@ import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.UriPermission;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
@@ -39,6 +40,10 @@ import java.util.UUID;
 final class VideoLibrary {
     private final Context context;
     private final ContentResolver resolver;
+    private final SharedPreferences prefs;
+    private final Map<String,List<Uri>> grants=new HashMap<>();
+    // Store only exact outputs of verified transfers. Never scan the picked tree.
+    private static final String OUTPUTS="transferDocuments";
     static final class Target {
         final Uri uri;  // Original identity for MediaStore edits, null for a physical folder.
         final Uri playbackUri;  // A newly chosen document can have a more specific grant.
@@ -62,7 +67,7 @@ final class VideoLibrary {
     final ThumbnailCache cache;
     private final VideoDetails details;
     private volatile Map<String,String> versions=java.util.Collections.emptyMap();
-    private Map<String,JSONObject> metadata=new HashMap<>();
+    private volatile Map<String,JSONObject> metadata=new HashMap<>();
     private JSONArray lastRows;
     private String signature;
     private boolean lastHidden,lastMarkers;
@@ -73,6 +78,7 @@ final class VideoLibrary {
 
     VideoLibrary(Context context) {
         this.context = context;
+        prefs=context.getSharedPreferences("basicLibrary",0);
         resolver = context.getContentResolver();
         details=new VideoDetails(context.getCacheDir());
         cache=new ThumbnailCache(new File(context.getCacheDir(),"thumbs-v1"));
@@ -97,16 +103,106 @@ final class VideoLibrary {
         return false;
     }
 
-    void documentChanged(Uri old, Uri updated) {
-        if(old.equals(selected))selected=updated;
-        if(old.equals(updated))return;
-        int read=Intent.FLAG_GRANT_READ_URI_PERMISSION;
-        try { resolver.releasePersistableUriPermission(old,read); }
-        catch(SecurityException ignored) {}
-        if(updated!=null) {
-            try {resolver.takePersistableUriPermission(updated,read);}
-            catch(SecurityException ignored) {selected=updated;}
+    long size(String id) {
+        JSONObject row=metadata.get(id);
+        return row==null?-1:row.optLong("size",-1);
+    }
+
+    boolean sameDocument(Uri expected,Uri picked) {
+        if(expected.equals(picked))return true;
+        try {
+            return expected.getAuthority().equals(picked.getAuthority())
+                    && DocumentsContract.isDocumentUri(context,expected)
+                    && DocumentsContract.isDocumentUri(context,picked)
+                    && DocumentsContract.getDocumentId(expected).equals(DocumentsContract.getDocumentId(picked));
+        } catch(RuntimeException unavailable) {return false;}
+    }
+
+    private static String documentKey(Uri uri) {
+        return "d"+UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private Set<String> outputs() {
+        return new HashSet<>(prefs.getStringSet(OUTPUTS,java.util.Collections.emptySet()));
+    }
+    private static Uri treeRoot(Uri uri) {
+        return DocumentsContract.buildTreeDocumentUri(uri.getAuthority(),DocumentsContract.getTreeDocumentId(uri));
+    }
+    private void release(Uri uri) {
+        try { resolver.releasePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch(SecurityException ignored) { /* A temporary grant, or already revoked. */ }
+    }
+
+    // Called on the library worker. Individual grants are distinct from MediaStore access.
+    boolean forget(String id) {
+        List<Uri> uris=grants.get(id);
+        if(uris==null || uris.isEmpty())return false;
+        for(Uri uri:uris) {
+            if(uri.equals(selected))selected=null;
+            release(uri);
         }
+        for(UriPermission grant:resolver.getPersistedUriPermissions())
+            if(grant.isReadPermission() && uris.contains(grant.getUri()))return false;
+        signature=null;
+        return true;
+    }
+
+    boolean rememberOutput(Uri uri) {
+        Uri root=treeRoot(uri);
+        try {resolver.takePersistableUriPermission(root,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+        catch(SecurityException ignored) { /* Some providers only offer session access. */ }
+        Set<String> stored=outputs();
+        stored.add(uri.toString());
+        // A path-based provider can reuse the URI of a previously removed file.
+        String key=documentKey(uri);
+        prefs.edit().putStringSet(OUTPUTS,stored).remove("resolved:"+key).apply();
+        VideoState.move(prefs,key,"");
+        signature=null;
+        for(UriPermission grant:resolver.getPersistedUriPermissions())
+            if(root.equals(grant.getUri()) && grant.isReadPermission())return true;
+        return false;
+    }
+
+    void retired(String id,Uri movedTo,boolean permanentlyDeleted) {
+        // Metadata migration must not depend on still having a grant to the removed URI.
+        try {forget(id);} catch(RuntimeException unavailable) { /* revoked with the old file */ }
+        List<Uri> oldGrants=grants.get(id);
+        if(oldGrants!=null)for(Uri grant:oldGrants)prefs.edit().remove("resolved:"+documentKey(grant)).apply();
+        Set<String> stored=outputs();
+        Set<Uri> roots=new HashSet<>();
+        SharedPreferences.Editor edit=prefs.edit();
+        for(String value:new HashSet<>(stored)) {
+            Uri uri=Uri.parse(value);
+            String key=documentKey(uri);
+            if(uri.equals(movedTo) || !prefs.getString("resolved:"+key,key).equals(id))continue;
+            stored.remove(value);
+            roots.add(treeRoot(uri));
+            edit.remove("resolved:"+key);
+        }
+        edit.putStringSet(OUTPUTS,stored).apply();
+        for(String value:stored)roots.remove(treeRoot(Uri.parse(value)));
+        for(Uri root:roots)release(root);
+        if(movedTo!=null) {
+            String doc=documentKey(movedTo);
+            VideoState.move(prefs,id,prefs.getString("resolved:"+doc,doc));
+        }
+        else if(permanentlyDeleted)VideoState.move(prefs,id,"");
+        signature=null;
+    }
+
+    void renamed(String id,Uri old,Uri updated) {
+        if(old.equals(updated))return;
+        if(DocumentsContract.isTreeUri(old)) {
+            updated=DocumentsContract.buildDocumentUriUsingTree(old,DocumentsContract.getDocumentId(updated));
+            if(old.equals(updated))return;
+            rememberOutput(updated);
+        } else {
+            try { resolver.takePersistableUriPermission(updated,Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+            catch(SecurityException ignored) {}
+            prefs.edit().remove("resolved:"+documentKey(updated)).apply();
+            selected=updated;
+        }
+        retired(id,updated,false);
     }
 
     // Register only real ancestors returned by MediaStore. Neither volume roots
@@ -128,12 +224,18 @@ final class VideoLibrary {
 
     private List<Uri> savedDocuments() {
         List<Uri> documents=new ArrayList<>();
+        Set<Uri> retained=new HashSet<>();
+        for(String value:outputs()) {
+            Uri doc=Uri.parse(value);
+            retained.add(treeRoot(doc));
+            documents.add(doc);
+        }
         for(UriPermission grant:resolver.getPersistedUriPermissions()) {
             if(!grant.isReadPermission())continue;
             Uri uri=grant.getUri();
             if(!DocumentsContract.isTreeUri(uri)) {
                 documents.add(uri);
-            } else if(StoragePaths.AUTHORITY.equals(uri.getAuthority()) && !grant.isWritePermission()) {
+            } else if(!retained.contains(uri) && StoragePaths.AUTHORITY.equals(uri.getAuthority()) && !grant.isWritePermission()) {
                 // Versions through 1.0.0 persisted read-only access to local directories.
                 try {resolver.releasePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
                 catch(SecurityException ignored) { /* Already revoked. */ }
@@ -151,6 +253,8 @@ final class VideoLibrary {
                 && filter.showHidden==lastHidden && filter.recognizeNoMedia==lastMarkers;
         if(reusable && !verify && Build.VERSION.SDK_INT<30 && access.equals(signature))return lastRows;
         Map<String,Target> next = new LinkedHashMap<>();
+        Map<String,List<Uri>> nextGrants=new HashMap<>();
+        Map<Uri,String> resolved=new LinkedHashMap<>();
         JSONArray rows = new JSONArray();
         boolean matching=selected!=null || !documents.isEmpty();
         Map<String,String> indexed=new HashMap<>();
@@ -206,7 +310,7 @@ final class VideoLibrary {
                 String revision=revision(id,modified,cursor.getLong(3),volume+":"+update);
                 JSONObject item=existing(id,revision);
                 if(item==null) {
-                    item=row(id,name,bucket,cursor.getLong(3),cursor.getLong(4),modified,revision);
+                    item=row(id,name,bucket,cursor.isNull(3)?-1:cursor.getLong(3),cursor.getLong(4),modified,revision);
                     item.put("path",path).put("width",cursor.getInt(6)).put("height",cursor.getInt(7))
                             .put("mime",cursor.getString(8));
                     details.restore(item,revision);
@@ -215,12 +319,17 @@ final class VideoLibrary {
                 rows.put(item);
             }
         }
+        if(selected!=null && !documents.contains(selected))documents.add(selected);
+        selectedError=null;
         for(Uri document:documents) {
             if(cancelled.getAsBoolean())return rows;
-            if(!document.equals(selected))addDocument(next,rows,document,filter,indexed);
+            String key=addDocument(next,rows,document,filter,indexed);
+            if(key==null)continue;
+            resolved.put(document,key);
+            if(!DocumentsContract.isTreeUri(document))
+                nextGrants.computeIfAbsent(key,k->new ArrayList<>()).add(document);
         }
-        selectedError=null;
-        selectedId = selected == null ? null : addDocument(next,rows,selected,filter,indexed);
+        selectedId=resolved.get(selected);
         if(selectedId!=null) {
             Target file=next.get(selectedId);
             if(file!=null && !selected.equals(file.uri))
@@ -235,6 +344,11 @@ final class VideoLibrary {
         for(int i=0;i<rows.length();i++) {
             JSONObject item=rows.getJSONObject(i);
             String id=item.getString("id");
+            boolean direct=nextGrants.containsKey(id);
+            if(direct!=item.optBoolean("direct")) {
+                item=new JSONObject(item.toString()).put("direct",direct);
+                rows.put(i,item);
+            }
             String url=item.getString("thumb");
             keys.put(id,url.substring(url.indexOf('=')+1));
             byId.put(id,item);
@@ -243,6 +357,18 @@ final class VideoLibrary {
         cache.retain(valid);
         details.save(valid);
         versions=keys;
+        // A provider can expose a picked document in MediaStore only after indexing.
+        // Reconcile only exact URI matches (or the local provider's exact path).
+        for(Map.Entry<Uri,String> entry:resolved.entrySet()) {
+            String doc=documentKey(entry.getKey()),id=entry.getValue();
+            String previous=prefs.getString("resolved:"+doc,doc);
+            if(!previous.equals(id)) {
+                if(!next.containsKey(previous))VideoState.move(prefs,previous,id);
+                prefs.edit().putString("resolved:"+doc,id).apply();
+            }
+        }
+        grants.clear();
+        grants.putAll(nextGrants);
         sources=next;
         metadata=byId;
         lastRows=rows;
@@ -345,7 +471,7 @@ final class VideoLibrary {
             }
             try (Cursor c=documentInfo(uri)) {
                 if (c==null || !c.moveToFirst()) return null;
-                String id = "d"+UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                String id=documentKey(uri);
                 String name=c.isNull(0)?"동영상":c.getString(0);
                 String parent="";
                 File directory=null;
@@ -359,16 +485,24 @@ final class VideoLibrary {
                     if(duplicate!=null)return duplicate;
                 }
                 if(!filter.include(parent,name,directory))return null;
+                // A file opened both directly and via a destination tree has two grant URIs.
+                String identity=uri.getAuthority()+"|"+(DocumentsContract.isDocumentUri(context,uri)?
+                        DocumentsContract.getDocumentId(uri):uri.toString());
+                if(indexed.containsKey(identity))return indexed.get(identity);
                 int column=c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
                 long modified=column<0?0:c.getLong(column);
-                String revision=revision(id,modified,c.getLong(1),name+":"+type);
+                String revision=revision(id,modified,c.getLong(1),parent+name+":"+type);
                 JSONObject item=existing(id,revision);
                 if(item==null) {
-                    item=row(id,name,"불러온 파일",c.getLong(1),0,modified,revision).put("mime",type);
+                    String folder="불러온 파일";
+                    if(!parent.isEmpty())folder=parent.substring(parent.lastIndexOf('/',parent.length()-2)+1,parent.length()-1);
+                    item=row(id,name,folder,c.isNull(1)?-1:c.getLong(1),0,modified,revision).put("mime",type);
+                    if(!parent.isEmpty())item.put("path",parent);
                     readMetadata(item,uri,revision);
                 }
                 rows.put(item);
-                next.put(id,new Target(uri,name,"불러온 파일/",null,null));
+                next.put(id,new Target(uri,name,parent.isEmpty()?"불러온 파일/":parent,null,null));
+                indexed.put(identity,id);
                 return id;
             }
         } catch (RuntimeException unavailable) {
