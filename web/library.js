@@ -168,7 +168,8 @@ function navigate(i) {
 }
 function back() {
   if(!$('#shade').hidden) hidePanel();
-  else if(current) exitPlayer();
+  else if(current && full)playerAction("fullscreen");
+  else if(current)exitPlayer();
   else if(!$('#settingsPage').hidden) closeSettings();
   else if(selected) selectEntry(null);
   else if(!$('#searchBox').hidden) closeSearch();

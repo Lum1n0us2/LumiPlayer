@@ -35,6 +35,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     assert page.evaluate("document.querySelector('video').paused")
     page.mouse.click(page.viewport_size["width"] * .85, page.viewport_size["height"] / 2)
     page.wait_for_function("document.querySelector('video').currentTime>=10")
+    # Confirm actual Fullscreen API transitions keep this MP4 and the paused position.
+    position = page.evaluate("video.currentTime")
+    click("fullscreen")
+    page.wait_for_function("document.fullscreenElement===player && full")
+    expect(locate("#expand")).to_have_attribute("aria-label", "전체 화면 종료")
+    click("exit")
+    page.wait_for_function("!document.fullscreenElement && !full")
+    assert page.evaluate("video.paused && current!==null && video.currentTime") == position
     click("mute")
     assert page.evaluate("document.querySelector('video').muted")
     click("speed")

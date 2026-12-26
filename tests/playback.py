@@ -52,7 +52,7 @@ with sync_playwright() as p:
     loc('.card[data-id="2"] .entry').tap()
     expect(loc(".top b")).to_have_text("Trip 2.mp4")
     expect(loc("#controls [data-action=rewind],#controls [data-action=forward]")).to_have_count(0)
-    for w, h in [(320, 580), (360, 740), (412, 840), (600, 300), (790, 360), (1280, 720)]:
+    for w, h in [(320, 580), (360, 740), (412, 840), (599, 320), (600, 300), (657, 416), (790, 360), (1280, 720)]:
         page.set_viewport_size({"width": w, "height": h})
         assert page.evaluate("""()=>{
             const box=s=>document.querySelector(s).getBoundingClientRect();
@@ -60,6 +60,8 @@ with sync_playwright() as p:
             const next=box('[data-action=next-video]'), pip=box('#pip');
             return Math.abs(play.x+play.width/2-innerWidth/2)<1 && play.top>=box('#seek').bottom
               && prev.right<=play.left && play.right<=next.left && next.right<=pip.left
+              && (innerWidth<600 || (next.right<=box('.strip').left
+                  && box('.strip').right<=pip.left && box('.bottom').height<=104))
               && pip.right<=innerWidth && pip.bottom<=innerHeight && box('.top').bottom<innerHeight/2
               && !Array.from(document.querySelectorAll('#controls button')).some(b=>{
                 const r=b.getBoundingClientRect();
@@ -113,6 +115,22 @@ with sync_playwright() as p:
     page.wait_for_timeout(350)
     assert page.evaluate("current.position") == 0
 
+    # Full screen survives a track change. The first Back leaves full screen.
+    press("fullscreen")
+    assert command() == ["fullscreen", 1]
+    expect(loc("#expand")).to_have_attribute("aria-label", "전체 화면 종료")
+    page.set_viewport_size({"width": 740, "height": 360})
+    press("next-video")
+    assert page.evaluate("full && current.id==='3'")
+    page.keyboard.press("Escape")
+    assert command() == ["fullscreen", 0]
+    expect(loc("#player")).to_be_visible()
+    expect(loc("#expand")).to_have_attribute("aria-label", "전체 화면")
+    press("previous-video")
+    press("fullscreen")
+    press("exit")
+    assert command() == ["fullscreen", 0]
+    page.set_viewport_size({"width": 360, "height": 740})
     press("pip")
     assert command() == ["pip", 0], (page.evaluate('calls'), errors)
     press("next-video")

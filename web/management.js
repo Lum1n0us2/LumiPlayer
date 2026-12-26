@@ -5,6 +5,7 @@ function refreshSettings() {
   const theme=prefs.theme||0;
   $('#currentTheme').textContent=themeNames[theme];
   $('[data-action=choose-theme] svg').outerHTML=icon(themeIcons[theme]);
+  $('#backgroundAudio').checked=!!prefs.backgroundAudio;
   $('#nomedia').checked=prefs.nomedia!==false;
   $('#showHidden').checked=!!prefs.showHidden;
   if(section==='catalog' && android?.linkedFolders) {
@@ -16,12 +17,12 @@ function refreshSettings() {
 }
 function saveSettings() {
   localStorage.setItem('preferences',JSON.stringify(prefs));
-  android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden);
+  android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden,!!prefs.backgroundAudio);
   refreshSettings();
   checkFolder();
   render();
 }
-for(const key of ['nomedia','showHidden']) {
+for(const key of ['nomedia','showHidden','backgroundAudio']) {
   $('#'+key).onchange=e=>{prefs[key]=e.target.checked;saveSettings()};
 }
 function chooseTheme() {
@@ -60,7 +61,7 @@ function confirmSettings(option) {
   const clear=option==='clear';
   dialog(clear?'사용 기록을 삭제할까요?':'설정을 초기화할까요?',
     `<p>${clear?'재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기는 유지됩니다.':
-    '테마, 목록, 보기 및 정렬 설정을 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.'}</p>
+    '테마, 백그라운드 오디오, 목록과 정렬 설정을 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.'}</p>
     <div class="confirm"><button data-action="close">취소</button>
     <button class="primary" data-action="confirm" data-option="${option}">${clear?'기록 삭제':'초기화'}</button></div>`);
 }

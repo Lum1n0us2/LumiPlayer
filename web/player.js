@@ -18,6 +18,8 @@ function syncButtons() {
   $('#speed').textContent=speed+'×';
   $('#expand').innerHTML=icon(full?'Minimize':'Maximize');
   $('#expand').ariaLabel=full?'전체 화면 종료':'전체 화면';
+  $('#expand').setAttribute('aria-pressed',String(full));
+  $('.top button:first-child').ariaLabel=full?'전체 화면 종료':'목록으로 돌아가기';
   $('.top button:last-child').innerHTML=icon('Heart',22,current.favorite);
 }
 function updateClock(seconds) {
@@ -67,10 +69,10 @@ function openTrack(next) {
 function playbackError() {
   exitPlayer(); toast('이 동영상을 재생할 수 없습니다');
 }
-function exitPlayer() {
+function exitPlayer(stoppedByAndroid=false) {
   if(!current)return;
   cancelGesture();
-  if(android) android.control('stop',0);
+  if(android) {if(!stoppedByAndroid)android.control('stop',0)}
   else {
     if(document.pictureInPictureElement===video)document.exitPictureInPicture().catch(()=>{});
     if(document.fullscreenElement)document.exitFullscreen();
@@ -91,7 +93,7 @@ async function pictureInPicture() {
 }
 function playerAction(action) {
   if(!current)return;
-  if(action==='exit')return exitPlayer();
+  if(action==='exit')return back();
   if(action==='previous-video')return openTrack(index-1);
   if(action==='next-video')return openTrack(index+1);
   if(action==='pip')return pictureInPicture();
@@ -107,7 +109,10 @@ function playerAction(action) {
   if(action==='fullscreen'){
     if(android){full=!full;android.control('fullscreen',Number(full))}
     else if(document.fullscreenElement)document.exitFullscreen();
-    else if(player.requestFullscreen)player.requestFullscreen().catch(()=>toast('전체 화면을 열 수 없습니다'));
+    else if(player.requestFullscreen)player.requestFullscreen().then(async()=>{
+      // Mobile browsers may support full screen but decline orientation locks.
+      try {if(document.fullscreenElement===player)await screen.orientation?.lock?.('landscape')} catch {}
+    }).catch(()=>toast('전체 화면을 열 수 없습니다'));
     else if(video.webkitEnterFullscreen)video.webkitEnterFullscreen();
   }
   if(action==='speed'){
@@ -216,7 +221,20 @@ player.onpointerup=e=>{
 player.onpointercancel=cancelGesture;
 player.onlostpointercapture=e=>{if(gesture?.id===e.pointerId)cancelGesture()};
 window.addEventListener('blur',cancelGesture);
-document.addEventListener('fullscreenchange',()=>{full=!!document.fullscreenElement;if(current)syncButtons()});
+function fullscreenChanged(value) {
+  full=value;
+  if(current){syncButtons();reveal()}
+}
+document.addEventListener('fullscreenchange',()=>{
+  if(!document.fullscreenElement) {
+    try {screen.orientation?.unlock?.()} catch {}
+  }
+  fullscreenChanged(document.fullscreenElement===player);
+});
+document.addEventListener('visibilitychange',()=>{
+  if(android || !current || document.pictureInPictureElement===video)return;
+  if(document.hidden && !prefs.backgroundAudio)video.pause();
+});
 for(const e of ['timeupdate','play','pause','ended','loadedmetadata']){
   video.addEventListener(e,()=>tick(video.currentTime,video.duration,video.paused,video.ended));
 }

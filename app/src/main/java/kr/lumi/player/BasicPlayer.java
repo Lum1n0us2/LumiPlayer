@@ -23,7 +23,8 @@ final class BasicPlayer extends FrameLayout {
     private final List<String> order;
     private final LinearLayout top,bottom;
     private final TextView title,clock,preview;
-    private final ImageButton previous,toggle,next;
+    private final ImageButton previous,toggle,next,back,expand;
+    private boolean fullscreen;
     private final SeekBar bar;
     private final GestureDetector detector;
     private int index,origin,target,position,duration;
@@ -41,7 +42,8 @@ final class BasicPlayer extends FrameLayout {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setBackgroundColor(0xc20d1016);
         top.setPadding(dp(8),0,dp(16),0);
-        top.addView(button("목록으로 돌아가기",R.drawable.back,()->owner.command("stop",0)),dp(48),dp(48));
+        back=button("목록으로 돌아가기",R.drawable.back,owner::onBackPressed);
+        top.addView(back,dp(48),dp(48));
         title=label(16);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setSingleLine();
@@ -54,7 +56,12 @@ final class BasicPlayer extends FrameLayout {
         bottom.setBackgroundColor(0xc20d1016);
         clock=label(14);
         clock.setPadding(dp(12),0,dp(12),0);
-        bottom.addView(clock);
+        LinearLayout info=new LinearLayout(owner);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        info.addView(clock,new LinearLayout.LayoutParams(0,-2,1));
+        expand=button("전체 화면",R.drawable.fullscreen,()->owner.command("fullscreen",fullscreen?0:1));
+        info.addView(expand,dp(48),dp(44));
+        bottom.addView(info,-1,-2);
         bar=new SeekBar(owner);
         bar.setContentDescription("재생 위치");
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -104,6 +111,13 @@ final class BasicPlayer extends FrameLayout {
         detector.setIsLongpressEnabled(false);
     }
 
+    void setFullscreen(boolean value) {
+        fullscreen=value;
+        expand.setImageResource(value?R.drawable.exit_fullscreen:R.drawable.fullscreen);
+        expand.setContentDescription(value?"전체 화면 종료":"전체 화면");
+        back.setContentDescription(value?"전체 화면 종료":"목록으로 돌아가기");
+        reveal();
+    }
     void track(String id,String name) {
         index=order.indexOf(id);
         title.setText(name);

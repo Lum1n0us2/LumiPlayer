@@ -28,8 +28,8 @@ with sync_playwright() as p:
         window.Lumi={
           initialize(){libraryLoaded(sample,'full')}, theme(){},
           readSettings(){return localStorage.getItem('native') || '{}'},
-          saveSettings(theme,nomedia,showHidden){
-              localStorage.setItem('native',JSON.stringify({theme,nomedia,showHidden}));
+          saveSettings(theme,nomedia,showHidden,backgroundAudio){
+              localStorage.setItem('native',JSON.stringify({theme,nomedia,showHidden,backgroundAudio}));
           },
           linkedFolders(){return JSON.stringify(window.links || [])},
           linkFolder(){window.links=[{key:'abc',path:'Movies/<Trip>'}];refreshSettings()},
@@ -58,6 +58,9 @@ with sync_playwright() as p:
     expect(loc("#hero")).to_have_count(0)
     settings("general")
     expect(loc("#settingsPage h2")).to_have_text("일반")
+    expect(loc("#backgroundAudio")).not_to_be_checked()
+    loc("#backgroundAudio").check()
+    assert page.evaluate("JSON.parse(Lumi.readSettings()).backgroundAudio")
     expect(loc("#settingsGeneral .setting").first).to_contain_text("테마")
     click("choose-theme")
     expect(loc("#panel")).to_be_visible()
@@ -108,8 +111,10 @@ with sync_playwright() as p:
     expect(loc(".empty")).to_be_visible()
     click("close-search")
     settings("general")
+    expect(loc("#backgroundAudio")).to_be_checked()
     click("reset")
     click("confirm")
+    expect(loc("#backgroundAudio")).not_to_be_checked()
     expect(loc("#currentTheme")).to_have_text("시스템 설정")
     back()
     click("catalog")

@@ -1,0 +1,286 @@
+package kr.lumi.player;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.MediaPlayer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.os.Binder;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.widget.Toast;
+
+import java.io.IOException;
+
+/** One player for the activity and audio-only playback. All callbacks run on the main thread. */
+public final class PlaybackService extends Service {
+    interface Listener {
+        void changed();
+        void close(boolean failed);
+    }
+    final class LocalBinder extends Binder {
+        PlaybackService service() {return PlaybackService.this;}
+    }
+    private static final String CHANNEL="playback", PLAY="play", PAUSE="pause", STOP="stop";
+    private static final int NOTIFICATION=7;
+    private final AudioAttributes attributes=new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build();
+    private final AudioFocusRequest focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attributes).setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener(change->{if(change<0)pause();}).build();
+    private final BroadcastReceiver headphones=new BroadcastReceiver() {
+        @Override public void onReceive(Context context,Intent intent) {
+            if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()))pause();
+        }
+    };
+    private MediaPlayer player;
+    private MediaSession session;
+    private Listener listener;
+    private String id,title;
+    private boolean prepared,ended,foreground,hasAudio,background,muted,focused;
+    private int pendingSeek=-1;
+    private float speed=1f;
+
+    @Override public IBinder onBind(Intent intent) {return new LocalBinder();}
+    void observe(Listener callback) {listener=callback;}
+    String id() {return id;}
+    boolean ready() {return prepared;}
+    boolean ended() {return ended;}
+    boolean playing() {return prepared && player.isPlaying();}
+    boolean backgroundActive() {return foreground && !muted && !ended;}
+    int duration() {return prepared?Math.max(0,player.getDuration()):0;}
+    int position() {return pendingSeek>=0?pendingSeek:prepared?Math.max(0,player.getCurrentPosition()):0;}
+    MediaPlayer output() {return player;}
+
+    void open(String key,Uri uri,String name,int start,boolean audio,boolean silent,float rate) {
+        release();
+        id=key;
+        title=name;
+        background=audio;
+        muted=silent;
+        speed=rate;
+        MediaPlayer mp=new MediaPlayer();
+        player=mp;
+        mp.setAudioAttributes(attributes);
+        mp.setOnVideoSizeChangedListener((p,w,h)->{if(p==player && listener!=null)listener.changed();});
+        mp.setOnPreparedListener(p->{
+            if(p!=player)return;
+            prepared=true;
+            for(MediaPlayer.TrackInfo info:p.getTrackInfo())
+                if(info.getTrackType()==MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO)hasAudio=true;
+            if(muted)p.setVolume(0,0);
+            if(start>0 && start<duration())seek(start);
+            play();
+        });
+        mp.setOnSeekCompleteListener(p->{
+            if(p!=player)return;
+            pendingSeek=-1;
+            changed();
+        });
+        mp.setOnCompletionListener(p->{
+            if(p!=player)return;
+            ended=true;
+            pendingSeek=-1;
+            abandonFocus();
+            changed();
+            leaveForeground();
+        });
+        mp.setOnErrorListener((p,what,extra)->{
+            if(p==player) {
+                prepared=false;
+                close(true);
+            }
+            return true;
+        });
+        try {
+            mp.setDataSource(this,uri);
+            mp.prepareAsync();
+        } catch(IOException | RuntimeException e) {close(true);}
+    }
+
+    void play() {
+        if(!prepared)return;
+        if(ended)seek(0);
+        if(background && hasAudio && !muted && !foreground)enterForeground();
+        if(hasAudio && !muted && !requestFocus()) {
+            Toast.makeText(this,"다른 앱에서 오디오를 사용 중입니다",Toast.LENGTH_SHORT).show();
+            changed();
+            return;
+        }
+        player.start();
+        if(speed!=1f)setSpeed(speed);
+        changed();
+    }
+    void pause() {
+        if(playing())player.pause();
+        abandonFocus();
+        changed();
+    }
+    void seek(int value) {
+        if(!prepared)return;
+        int target=Math.max(0,Math.min(value,duration()));
+        player.seekTo(target,MediaPlayer.SEEK_CLOSEST);
+        pendingSeek=target;
+        ended=false;
+        changed();
+    }
+    void mute(boolean silent) {
+        if(!prepared)return;
+        muted=silent;
+        if(muted) {
+            abandonFocus();
+            leaveForeground();
+        } else if(hasAudio && playing()) {
+            if(background)enterForeground();
+            if(!requestFocus())pause();
+        }
+        float level=muted?0:1;
+        player.setVolume(level,level);
+        changed();
+    }
+    void setSpeed(float value) {
+        boolean running=playing();
+        try {
+            player.setPlaybackParams(player.getPlaybackParams().setSpeed(value));
+            if(!running)player.pause();
+            speed=value;
+        } catch(IllegalArgumentException | IllegalStateException e) {
+            speed=1f;
+            Toast.makeText(this,"이 파일에서는 재생 속도를 변경할 수 없습니다",Toast.LENGTH_SHORT).show();
+        }
+        changed();
+    }
+    private boolean requestFocus() {
+        if(focused)return true;
+        AudioManager manager=getSystemService(AudioManager.class);
+        if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED)return false;
+        focused=true;
+        IntentFilter filter=new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(headphones,filter,RECEIVER_NOT_EXPORTED);
+        else registerReceiver(headphones,filter);
+        return true;
+    }
+    private void abandonFocus() {
+        if(!focused)return;
+        focused=false;
+        getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
+        unregisterReceiver(headphones);
+    }
+    // Android 13 exempts MediaStyle notifications linked to a live MediaSession
+    // from POST_NOTIFICATIONS. No general notifications are sent by this app.
+    @android.annotation.SuppressLint("NotificationPermission")
+    private void changed() {
+        if(listener!=null)listener.changed();
+        if(!foreground)return;
+        boolean running=playing();
+        long actions=PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE
+                |PlaybackState.ACTION_SEEK_TO|PlaybackState.ACTION_STOP;
+        session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
+                .addCustomAction(STOP,"재생 종료",R.drawable.stop)
+                .setState(running?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,position(),running?speed:0f)
+                .build());
+        getSystemService(NotificationManager.class).notify(NOTIFICATION,notification());
+    }
+
+    private PendingIntent transport(String action) {
+        Intent i=new Intent(this,PlaybackService.class).setAction(action);
+        return PendingIntent.getService(this,0,i,PendingIntent.FLAG_IMMUTABLE);
+    }
+    private Notification notification() {
+        boolean running=playing();
+        return new Notification.Builder(this,CHANNEL)
+                .setSmallIcon(R.drawable.playback)
+                .setContentTitle(title).setContentText(running?"재생 중":"일시 정지")
+                .setContentIntent(session.getController().getSessionActivity())
+                .setCategory(Notification.CATEGORY_TRANSPORT).setOnlyAlertOnce(true)
+                .setShowWhen(false).setOngoing(running).setDeleteIntent(transport(STOP))
+                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())
+                        .setShowActionsInCompactView(0,1))
+                .addAction(new Notification.Action.Builder(running?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,
+                        running?"일시 정지":"재생",transport(running?PAUSE:PLAY)).build())
+                .addAction(new Notification.Action.Builder(R.drawable.stop,"재생 종료",transport(STOP)).build())
+                .build();
+    }
+    private void enterForeground() {
+        if(foreground)return;
+        NotificationChannel channel=new NotificationChannel(CHANNEL,"미디어 재생",NotificationManager.IMPORTANCE_LOW);
+        channel.setSound(null,null);
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        session=new MediaSession(this,"LumiPlayer");
+        session.setSessionActivity(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE));
+        session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION,duration()).build());
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() {play();}
+            @Override public void onPause() {pause();}
+            @Override public void onStop() {close(false);}
+            @Override public void onSeekTo(long pos) {seek((int)Math.max(0,Math.min(duration(),pos)));}
+            @Override public void onCustomAction(String action,android.os.Bundle extras) {
+                if(STOP.equals(action))close(false);
+            }
+        });
+        session.setActive(true);
+        try {
+            // Start while the playback screen is visible, before background start restrictions apply.
+            startForegroundService(new Intent(this,PlaybackService.class));
+            if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            else startForeground(NOTIFICATION,notification());
+            foreground=true;
+            player.setWakeMode(this,PowerManager.PARTIAL_WAKE_LOCK);
+        } catch(IllegalStateException | SecurityException e) {
+            leaveForeground();
+            Toast.makeText(this,"백그라운드 오디오 재생을 시작할 수 없습니다",Toast.LENGTH_SHORT).show();
+        }
+    }
+    private void leaveForeground() {
+        if(session==null)return;
+        foreground=false;
+        session.release();
+        session=null;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+    @Override public int onStartCommand(Intent intent,int flags,int startId) {
+        String action=intent==null?null:intent.getAction();
+        if(!foreground)stopSelf(startId);
+        else if(PLAY.equals(action))play();
+        else if(PAUSE.equals(action))pause();
+        else if(STOP.equals(action))close(false);
+        return START_NOT_STICKY;
+    }
+    @Override public void onTaskRemoved(Intent rootIntent) {close(false);}
+    private void close(boolean failed) {
+        if(listener!=null)listener.close(failed);
+        else release();
+    }
+    void release() {
+        abandonFocus();
+        leaveForeground();
+        MediaPlayer old=player;
+        player=null;
+        id=null;
+        pendingSeek=-1;
+        prepared=ended=hasAudio=false;
+        if(old!=null)old.release();
+    }
+    @Override public void onDestroy() {
+        listener=null;
+        release();
+        super.onDestroy();
+    }
+}
