@@ -78,18 +78,28 @@ with sync_playwright() as p:
     assert not page.evaluate("resumeBanner")
     expect(loc(".top b")).to_have_text("Trip 2.mp4")
     expect(loc("#controls [data-action=rewind],#controls [data-action=forward]")).to_have_count(0)
-    for w, h in [(320, 580), (360, 740), (412, 840), (599, 320), (600, 300), (657, 416), (790, 360), (1280, 720)]:
+    page.evaluate("batteryChanged('2',81);batteryChanged('1',3);displayChanged('2',1,false,250,true,true)")
+    expect(loc("#battery")).to_have_text("81%")
+    assert page.evaluate("$('#localTime').textContent===pad(new Date().getHours())+':'+pad(new Date().getMinutes())")
+    for w, h in [(320, 580), (360, 740), (412, 840), (480, 320), (568, 320), (599, 320), (600, 300),
+                 (657, 416), (790, 360), (768, 1024), (1280, 720)]:
         page.set_viewport_size({"width": w, "height": h})
         assert page.evaluate("""()=>{
             const box=s=>document.querySelector(s).getBoundingClientRect();
             const prev=box('[data-action=previous-video]'), play=box('#toggle');
             const next=box('[data-action=next-video]'), pip=box('#pip');
-            return box('#playOptions').width>0 && box('#clock').right<=box('.strip').left
+            const landscape=innerWidth>innerHeight && innerWidth>=480;
+            const aligned=landscape?
+              box('#touchLock').right<=box('.audio').left && box('.audio').right<=prev.left
+               && next.right<=box('.strip').left && box('.strip').right<=pip.left
+               && box('#clock').right<=box('#seek').left && box('.bottom').height<=104:
+              box('#clock').right<=box('.audio').left && box('.audio').right<=box('.strip').left
+               && box('.strip').bottom<=box('#seek').top;
+            return aligned && box('#playOptions').width>0 && box('.top b').width>0
+              && box('.top b').right<=box('.status').left && box('#battery').right<=innerWidth
+              && ['.top','.bottom'].every(s=>getComputedStyle(document.querySelector(s),'::before').backgroundImage.includes('linear-gradient'))
               && Math.abs(play.x+play.width/2-innerWidth/2)<1 && play.top>=box('#seek').bottom
               && box('#touchLock').right<=prev.left && prev.right<=play.left && play.right<=next.left && next.right<=pip.left
-              && (innerWidth<600 || box('#touchLock').right<=box('#clock').left)
-              && (innerWidth<600 || (next.right<=box('.strip').left
-                  && box('.strip').right<=pip.left && box('.bottom').height<=104))
               && pip.right<=innerWidth && pip.bottom<=innerHeight && box('.top').bottom<innerHeight/2
               && !Array.from(document.querySelectorAll('#controls button')).some(b=>{
                 const r=b.getBoundingClientRect();
@@ -97,6 +107,8 @@ with sync_playwright() as p:
               });
         }"""), (w, h)
     page.set_viewport_size({"width": 360, "height": 740})
+    page.evaluate("displayChanged('2',0,false,100,false,false);batteryChanged('2',-1);reveal()")
+    expect(loc("#battery")).to_be_hidden()
 
     # A double tap on a side must pause without also jumping by ten seconds.
     tap(315, 340)
@@ -149,6 +161,7 @@ with sync_playwright() as p:
     touch("touchStart", 180)
     touch("touchMove", 181, 120)
     expect(loc("#levelMeter")).to_contain_text("음량")
+    assert loc("#levelMeter").bounding_box()["x"] > 180
     assert command()[:3] == ["level", "2", True] and command()[3] > 0 and command()[4]
     touch("touchEnd")
     page.wait_for_timeout(350)
@@ -159,6 +172,7 @@ with sync_playwright() as p:
     touch("touchMove", 260, 470)
     assert command()[:3] == ["level", "2", False] and not command()[4]
     expect(loc("#levelMeter")).to_contain_text("밝기")
+    assert loc("#levelMeter").bounding_box()["x"] < 90
     touch("touchCancel")
     expect(loc("#levelMeter")).to_be_hidden()
 
@@ -282,6 +296,19 @@ with sync_playwright() as p:
     page.evaluate("navigate(1)")
     loc("#hero [data-action=play]").tap()
     assert page.evaluate("resumeBanner")
+    page.evaluate("window.scenes=[];Lumi.preview=(...args)=>scenes.push(args);prefs.hideDelay=2;reveal()")
+    expect(loc("#controls")).to_have_class("off", timeout=3000)
+    page.evaluate("reveal()")
+    touch("touchStart", 80)
+    touch("touchMove", 200)
+    assert page.evaluate("scenes.at(-1)[0]===current.id && scenes.at(-1)[1]>0 && scenes.at(-1)[3]===true")
+    page.wait_for_timeout(2200)
+    assert page.evaluate("dragging && !controls.classList.contains('off')")
+    touch("touchCancel")
+    assert page.evaluate("scenes.at(-1)[1]===-1 && !dragging")
+    page.evaluate("prefs.hideDelay=0;reveal()")
+    page.wait_for_timeout(3200)
+    assert page.evaluate("!paused && !controls.classList.contains('off')")
     assert not errors, errors
     browser.close()
 server.shutdown()

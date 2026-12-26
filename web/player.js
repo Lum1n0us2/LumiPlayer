@@ -1,6 +1,8 @@
 'use strict';
 const player=$('#player'), video=$('video'), controls=$('#controls'), seek=$('#seek');
 const scrubTime=$('#scrubTime');
+const sceneCanvas=$('#scrubTime canvas');
+let probeFrame,frameTimer,minuteTimer,browserBattery;
 const meter=$('#levelMeter'),fast=$('#fast'),unlock=$('#unlock');
 let touchLocked=false,unlockTimer,meterTimer,holdTimer,boosting=false,brightness=1;
 let current=null, paused=true, muted=false, speed=1, timer, dragging=false, full=false;
@@ -19,11 +21,28 @@ if(android) {
   new ResizeObserver(captionInset).observe($('.bottom'));
   new MutationObserver(captionInset).observe(controls,{attributes:true,attributeFilter:['class','hidden']});
 }
+function updateLocalTime() {
+  clearTimeout(minuteTimer);
+  if(!current)return;
+  const now=new Date();
+  $('#localTime').textContent=pad(now.getHours())+':'+pad(now.getMinutes());
+  minuteTimer=setTimeout(updateLocalTime,60000-now.getTime()%60000);
+}
+function batteryChanged(id,percent) {
+  if(!current || current.id!==id)return;
+  const battery=$('#battery');
+  battery.hidden=!(percent>=0 && percent<=100);
+  if(battery.hidden)return;
+  battery.querySelector('span').textContent=percent+'%';
+  battery.setAttribute('aria-label','배터리 '+percent+'%');
+  battery.style.setProperty('--charge',percent+'%');
+}
 function reveal() {
   if(touchLocked)return;
   controls.classList.remove('off');
   clearTimeout(timer);
-  if(!paused && !dragging) timer=setTimeout(()=>controls.classList.add('off'),3100);
+  const delay=hideDelay();
+  if(!paused && !dragging && delay)timer=setTimeout(()=>controls.classList.add('off'),delay*1000);
 }
 function showUnlock() {
   clearTimeout(unlockTimer);
@@ -47,6 +66,7 @@ function levelChanged(id,volume,percent) {
   if(current?.id!==id || touchLocked || pinch || boosting)return;
   clearTimeout(meterTimer);
   const label=volume?'음량':'밝기';
+  meter.classList.toggle('volume',volume);
   meter.querySelector('span').innerHTML=icon(volume?percent===0?'VolumeX':'Volume2':'Sun',20)+label;
   meter.querySelector('i').hidden=percent<0;
   meter.style.setProperty('--level',percent+'%');
@@ -76,7 +96,8 @@ function beginHold(){
   gesture.axis='hold';
   if(paused)return;
   boosting=true;
-  scrubTime.hidden=meter.hidden=true;
+  clearScene();
+  meter.hidden=true;
   fast.hidden=false;
   if(android)android.control('boost',1);else video.playbackRate=2;
 }
@@ -100,13 +121,14 @@ function syncButtons() {
   $('#expand').innerHTML=icon(full?'Minimize':'Maximize');
   $('#expand').ariaLabel=full?'전체 화면 종료':'전체 화면';
   $('#expand').setAttribute('aria-pressed',String(full));
-  $('.top button:first-child').ariaLabel=full?'전체 화면 종료':'목록으로 돌아가기';
-  $('.top button:last-child').innerHTML=icon('Heart',22,current.favorite);
+  $('.top [data-action=exit]').ariaLabel=full?'전체 화면 종료':'목록으로 돌아가기';
+  $('.top [data-action=heart]').innerHTML=icon('Heart',22,current.favorite);
 }
 function updateClock(seconds) {
   $('#clock').textContent=time(seconds)+' / '+time(current.duration);
   seek.max=current.duration||1;
   seek.value=seconds;
+  seek.style.setProperty('--played',(+seek.value/+seek.max*100)+'%');
 }
 function tick(position,duration,stopped,ended=false,id) {
   if(!current || (id && id!==current.id))return;
@@ -160,6 +182,14 @@ function displayTrack(v,position) {
   paused=true;
   document.body.classList.add('playing');
   player.hidden=false;
+  updateLocalTime();
+  $('#battery').hidden=true;
+  if(!android && navigator.getBattery)navigator.getBattery().then(b=>{
+    if(current!==v)return;
+    browserBattery=b;
+    batteryChanged(v.id,Math.round(b.level*100));
+    b.onlevelchange=()=>batteryChanged(v.id,Math.round(b.level*100));
+  }).catch(()=>{});
   openDisplay(v.id);
   $('.top b').textContent=v.name;
   updateClock(v.position||0);syncButtons();reveal();
@@ -193,7 +223,8 @@ function exitPlayer(stoppedByAndroid=false) {
     video.pause();video.removeAttribute('src');video.load();
   }
   save(current);current=null;playlist=[];index=-1;
-  clearTimeout(timer);hero=0;
+  clearTimeout(timer);clearTimeout(minuteTimer);hero=0;
+  if(browserBattery){browserBattery.onlevelchange=null;browserBattery=null}
   document.body.classList.remove('playing');player.hidden=true; render();
 }
 async function pictureInPicture() {
@@ -261,21 +292,73 @@ function seekTo(seconds) {
   if(android) android.control('seek',Math.round(target*1000)); else video.currentTime=target;
   reveal();
 }
-function feedback(target,origin,hold=false) {
-  const diff=Math.round(target-origin);
-  scrubTime.textContent=time(target)+(diff?'  ('+(diff>0?'+':'−')+time(Math.abs(diff))+')':'');
-  scrubTime.hidden=false;
+function clearScene() {
   clearTimeout(feedbackTimer);
-  if(!hold)feedbackTimer=setTimeout(()=>scrubTime.hidden=true,750);
+  clearTimeout(frameTimer);
+  frameTimer=null;
+  if(android?.preview && current)android.preview(current.id,-1,0,false);
+  if(probeFrame) {
+    probeFrame.onseeked=null;
+    probeFrame.removeAttribute('src');
+    probeFrame.load();
+    probeFrame=null;
+  }
+  scrubTime.hidden=sceneCanvas.hidden=true;
+}
+// The browser preview has a separate, muted playhead. Android draws above the WebView.
+function browserScene(target) {
+  if(!current.src)return;
+  if(!probeFrame) {
+    const probe=probeFrame=document.createElement('video');
+    probe.muted=probe.playsInline=true;
+    probe.onseeked=()=>{
+      if(probeFrame!==probe || probe.seeking || !probe.videoWidth)return;
+      const scale=Math.min(336/probe.videoWidth,189/probe.videoHeight);
+      sceneCanvas.width=Math.max(1,Math.round(scale*probe.videoWidth));
+      sceneCanvas.height=Math.max(1,Math.round(scale*probe.videoHeight));
+      sceneCanvas.getContext('2d').drawImage(probe,0,0,sceneCanvas.width,sceneCanvas.height);
+      sceneCanvas.hidden=false;
+    };
+    probe.src=current.src;
+  }
+  probeFrame.targetTime=target;
+  if(!frameTimer)frameTimer=setTimeout(()=>{
+    frameTimer=null;
+    probeFrame.currentTime=probeFrame.targetTime;
+  },50);
+}
+function feedback(target,origin,hold=false) {
+  clearTimeout(feedbackTimer);
+  meter.hidden=true;
+  if(android?.preview) {
+    scrubTime.hidden=true;
+    return android.preview(current.id,Math.round(target*1000),Math.round(origin*1000),hold);
+  }
+  if(!android)browserScene(target);
+  const diff=Math.round(target-origin);
+  scrubTime.querySelector('span').textContent=time(target)+(diff?'  ('+(diff>0?'+':'−')+time(Math.abs(diff))+')':'');
+  scrubTime.hidden=false;
+  if(!hold)feedbackTimer=setTimeout(clearScene,800);
 }
 function skip(seconds) {
   const origin=+seek.value;
   seekTo(origin+seconds);
   feedback(+seek.value,origin);
 }
-seek.oninput=()=>{dragging=true;updateClock(+seek.value);reveal()};
-seek.onchange=()=>{dragging=false;seekTo(+seek.value)};
-seek.onpointercancel=()=>{dragging=false;reveal()};
+seek.onpointerdown=()=>{dragging=true;reveal()};
+seek.oninput=()=>{
+  dragging=true;
+  updateClock(+seek.value);
+  feedback(+seek.value,current.position,true);
+  reveal();
+};
+function commitSeek() {
+  if(!dragging || !current || touchLocked)return;
+  dragging=false;
+  feedback(+seek.value,current.position);
+  seekTo(+seek.value);
+}
+seek.onchange=seek.onpointerup=commitSeek;
 
 function clearTap() {
   clearTimeout(pendingTap?.timer);
@@ -288,11 +371,12 @@ function cancelGesture() {
   pointers.clear();
   pinch=null;
   clearTap();
-  clearTimeout(feedbackTimer);
-  scrubTime.hidden=true;
-  if(gesture?.axis==='x' && current)updateClock(gesture.origin);
+  clearScene();
+  const seeking=dragging;
+  if(seeking && current)updateClock(current.position);
   dragging=false;
   gesture=null;
+  if(seeking && current)reveal();
 }
 function midpoint() {
   const [a,b]=pointers.values();
@@ -336,7 +420,7 @@ player.onpointerdown=e=>{
     meter.hidden=true;
     if(gesture?.axis==='x')updateClock(gesture.origin);
     gesture=null;dragging=false;
-    scrubTime.hidden=true;
+    clearScene();
     pinch=midpoint();
     return;
   }
@@ -372,7 +456,7 @@ player.onpointermove=e=>{
     if(vertical && (!gesture.pan || side<.25 || side>.75)) {
       gesture.axis='level';
       gesture.volume=side>=.5;
-      scrubTime.hidden=true;
+      clearScene();
     } else gesture.axis=gesture.pan?'pan':'x';
   }
   if(gesture.axis==='level') {

@@ -1,5 +1,6 @@
 package kr.lumi.player;
 
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
@@ -13,6 +14,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
+import android.widget.TextClock;
 import android.widget.TextView;
 
 /** Playback controls for devices using the native library instead of WebView. */
@@ -21,8 +23,16 @@ final class BasicPlayer extends FrameLayout {
     private static final String[] MODES={"화면 맞춤","화면 채우기","원본 크기","화면 비율 강제 맞춤"};
     private static final String[] SHORT_MODES={"맞춤","채움","원본","늘림"};
     private final MainActivity owner;
-    private final LinearLayout top,bottom;
-    private final TextView title,clock,preview,aspect,resetZoom,unlock;
+    private final LinearLayout top,bottom,info,heading;
+    private final FrameLayout row;
+    private final LayoutParams wideInfo=new LayoutParams(-1,-1);
+    private final LinearLayout.LayoutParams stackedInfo=new LinearLayout.LayoutParams(-1,-2);
+    private final TextView title,clock,preview,aspect,resetZoom,unlock,battery;
+    private final LevelMeter meter;
+    private final GradientDrawable shadeTop=shade(GradientDrawable.Orientation.TOP_BOTTOM);
+    private final GradientDrawable shadeBottom=shade(GradientDrawable.Orientation.BOTTOM_TOP);
+    private boolean landscape,compact;
+    private int hideAfter;
     private final ImageButton previous,toggle,next,back,expand,rotation,options;
     private boolean fullscreen,locked,pinch,panning;
     private int mode;
@@ -35,23 +45,45 @@ final class BasicPlayer extends FrameLayout {
     private final Runnable hide=()->showBars(false);
     private final Runnable hidePreview=this::clearPreview;
     private final Runnable hideUnlock=this::concealUnlock;
+    private final Runnable hideMeter=()->hideLevel();
 
     BasicPlayer(MainActivity owner) {
         super(owner);
         this.owner=owner;
         setClickable(true);
+        setWillNotDraw(false);
         setMotionEventSplittingEnabled(false);
         setContentDescription("재생 조작 버튼 표시 또는 숨기기");
         top=new LinearLayout(owner);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setBackgroundColor(0xc20d1016);
         top.setPadding(dp(8),0,dp(8),0);
         back=button("목록으로 돌아가기",R.drawable.back,owner::onBackPressed);
         top.addView(back,dp(48),dp(48));
         title=label(16);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setSingleLine();
-        top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        heading=new LinearLayout(owner);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setOrientation(LinearLayout.VERTICAL);
+        heading.addView(title,-1,-2);
+        LinearLayout status=new LinearLayout(owner);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        TextClock localTime=new TextClock(owner);
+        localTime.setFormat12Hour("HH:mm");
+        localTime.setFormat24Hour("HH:mm");
+        localTime.setTextSize(12);
+        localTime.setSingleLine();
+        localTime.setTextColor(Color.WHITE);
+        status.addView(localTime);
+        battery=label(12);
+        battery.setSingleLine();
+        battery.setCompoundDrawablesWithIntrinsicBounds(R.drawable.battery,0,0,0);
+        battery.setCompoundDrawablePadding(dp(3));
+        battery.setPadding(dp(9),0,dp(6),0);
+        battery.setVisibility(GONE);
+        status.addView(battery);
+        heading.addView(status,-2,-2);
+        top.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         resetZoom=label(13);
         resetZoom.setGravity(Gravity.CENTER);
         resetZoom.setTextColor(0xff9bc9ff);
@@ -79,37 +111,49 @@ final class BasicPlayer extends FrameLayout {
         bottom=new LinearLayout(owner);
         bottom.setOrientation(LinearLayout.VERTICAL);
         bottom.setPadding(dp(8),dp(8),dp(8),dp(10));
-        bottom.setBackgroundColor(0xc20d1016);
         clock=label(14);
+        clock.setGravity(Gravity.CENTER_VERTICAL);
+        clock.setSingleLine();
+        clock.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         clock.setPadding(dp(8),0,dp(4),0);
-        LinearLayout info=new LinearLayout(owner);
+        info=new LinearLayout(owner);
         info.setGravity(Gravity.CENTER_VERTICAL);
-        info.addView(clock,new LinearLayout.LayoutParams(0,-2,1));
+        info.addView(clock,new LinearLayout.LayoutParams(0,dp(40),1));
         options=button("재생 옵션",R.drawable.playback_options,()->owner.command("options",0));
         info.addView(options,dp(48),dp(44));
         expand=button("전체 화면",R.drawable.fullscreen,()->owner.command("fullscreen",fullscreen?0:1));
         info.addView(button("자막 및 오디오",R.drawable.captions,()->owner.command("captions",0)),dp(48),dp(44));
         info.addView(expand,dp(48),dp(44));
-        bottom.addView(info,-1,-2);
+        bottom.addView(info,stackedInfo);
         bar=new SeekBar(owner);
         bar.setContentDescription("재생 위치");
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff0066ff));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(0xff64a5ff));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x90ffffff));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar view) {
                 tracking=true;
+                origin=position;
                 removeCallbacks(hide);
             }
             @Override public void onProgressChanged(SeekBar view,int value,boolean user) {
                 if(!user)return;
-                if(tracking)showTime(value);
-                else seek(value);
+                if(tracking) {
+                    showTime(value);
+                    preview(value,true);
+                } else {
+                    origin=position;
+                    seek(value);
+                }
             }
             @Override public void onStopTrackingTouch(SeekBar view) {
+                if(!tracking)return;
                 tracking=false;
                 seek(view.getProgress());
             }
         });
         bottom.addView(bar,-1,dp(36));
-        FrameLayout row=new FrameLayout(owner);
+        row=new FrameLayout(owner);
         LinearLayout center=new LinearLayout(owner);
         center.setGravity(Gravity.CENTER);
         previous=button("이전 영상",android.R.drawable.ic_media_previous,()->owner.command("move",-1));
@@ -119,9 +163,9 @@ final class BasicPlayer extends FrameLayout {
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(0xff0066ff);
         toggle.setBackground(circle);
-        center.addView(previous,dp(64),dp(48));
+        center.addView(previous,dp(56),dp(48));
         center.addView(toggle,dp(52),dp(52));
-        center.addView(next,dp(64),dp(48));
+        center.addView(next,dp(56),dp(48));
         row.addView(center,new LayoutParams(-2,-1,Gravity.CENTER));
         row.addView(button("터치 잠금",R.drawable.touch_lock,()->owner.command("touchLock",1)),
                 new LayoutParams(dp(48),dp(48),Gravity.START|Gravity.CENTER_VERTICAL));
@@ -138,6 +182,10 @@ final class BasicPlayer extends FrameLayout {
         preview.setBackground(box);
         preview.setVisibility(GONE);
         addView(preview,new LayoutParams(-2,-2,Gravity.CENTER));
+        meter=new LevelMeter(owner);
+        LayoutParams meterParams=new LayoutParams(dp(60),-2,Gravity.CENTER_VERTICAL|Gravity.START);
+        meterParams.leftMargin=meterParams.rightMargin=dp(22);
+        addView(meter,meterParams);
         unlock=label(15);
         unlock.setText("잠금 해제");
         unlock.setContentDescription("터치 잠금 해제");
@@ -156,6 +204,53 @@ final class BasicPlayer extends FrameLayout {
         addView(unlock,unlockParams);
         bottom.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->captionInset());
         detector=new GestureDetector(owner,new Gestures());
+    }
+
+    private static GradientDrawable shade(GradientDrawable.Orientation direction) {
+        return new GradientDrawable(direction,new int[]{0xe0000000,0xb0000000,0x70000000,0x24000000,0});
+    }
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if(top.getVisibility()!=VISIBLE)return;
+        int h=getHeight();
+        shadeTop.setBounds(0,0,getWidth(),top.getHeight()+Math.min(dp(72),h/5));
+        shadeBottom.setBounds(0,bottom.getTop()-Math.min(dp(86),h/4),getWidth(),h);
+        shadeTop.draw(canvas);
+        shadeBottom.draw(canvas);
+    }
+    @Override protected void onMeasure(int width,int height) {
+        int w=MeasureSpec.getSize(width),h=MeasureSpec.getSize(height);
+        if(compact!=(w<dp(360))) {
+            compact=w<dp(360);
+            aspect.getLayoutParams().width=dp(compact?48:72);
+            aspect.setCompoundDrawablesWithIntrinsicBounds(compact?0:R.drawable.aspect,0,0,0);
+        }
+        boolean wide=w>h && w>=dp(568);
+        if(landscape!=wide) {
+            landscape=wide;
+            heading.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+            battery.setPadding(dp(9),0,dp(wide?16:6),0);
+            LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)title.getLayoutParams();
+            params.width=wide?0:-1;
+            params.weight=wide?1:0;
+            bottom.setPadding(dp(8),0,dp(8),dp(wide?6:10));
+            if(wide) {
+                bottom.removeView(info);
+                info.setPadding(dp(48),0,dp(48),0);
+                row.addView(info,0,wideInfo);
+            } else {
+                row.removeView(info);
+                info.setPadding(0,0,0,0);
+                bottom.addView(info,0,stackedInfo);
+            }
+        }
+        super.onMeasure(width,height);
+    }
+    void battery(int percent) {
+        battery.setVisibility(percent<0?GONE:VISIBLE);
+        String label=percent+"%";
+        battery.setText(label);
+        battery.setContentDescription("배터리 "+label);
     }
 
     void display(int mode,boolean locked,int percent,boolean adjusted) {
@@ -181,6 +276,7 @@ final class BasicPlayer extends FrameLayout {
     }
     void track(String name) {
         cancelInput();
+        hideAfter=BasicLibrary.hideDelay(owner.getSharedPreferences("basicLibrary",0))*1000;
         title.setText(name);
         clearPreview();
         tracking=scrubbing=panning=pinch=false;
@@ -217,6 +313,7 @@ final class BasicPlayer extends FrameLayout {
     private static String elapsed(int ms) {return DateUtils.formatElapsedTime(ms/1000);}
     private void clearPreview() {preview.setVisibility(GONE);}
     private void feedback(String text) {
+        owner.previewScene(-1,0,false);
         removeCallbacks(hidePreview);
         preview.setText(text);
         preview.setVisibility(VISIBLE);
@@ -225,9 +322,9 @@ final class BasicPlayer extends FrameLayout {
     }
     private void preview(int value,boolean hold) {
         removeCallbacks(hidePreview);
-        preview.setText(elapsed(value));
-        preview.setVisibility(VISIBLE);
-        if(!hold)postDelayed(hidePreview,750);
+        clearPreview();
+        hideLevel();
+        owner.previewScene(value,origin,hold);
     }
     private void seek(int value) {
         owner.command("seek",value);
@@ -246,8 +343,9 @@ final class BasicPlayer extends FrameLayout {
         }
         top.setVisibility(show?VISIBLE:GONE);
         bottom.setVisibility(show?VISIBLE:GONE);
+        invalidate();
         captionInset();
-        if(show && playing && !tracking && !scrubbing)postDelayed(hide,3100);
+        if(show && playing && !tracking && !scrubbing && hideAfter>0)postDelayed(hide,hideAfter);
     }
 
     void setTouchLocked(boolean locked) {
@@ -266,12 +364,21 @@ final class BasicPlayer extends FrameLayout {
         unlock.setVisibility(GONE);
     }
     private void showGesture(String text) {
+        owner.previewScene(-1,0,false);
+        hideLevel();
         removeCallbacks(hidePreview);
         preview.setText(text);
         preview.setVisibility(VISIBLE);
     }
     void showLevel(boolean volume,int percent) {
-        showGesture(percent<0?"음량 조절 불가":(volume?"음량  ":"밝기  ")+percent+"%");
+        owner.previewScene(-1,0,false);
+        clearPreview();
+        removeCallbacks(hideMeter);
+        meter.show(volume,percent);
+    }
+    private void hideLevel() {
+        removeCallbacks(hideMeter);
+        meter.setVisibility(GONE);
     }
     private void endHold() {
         if(!holding)return;
@@ -281,6 +388,9 @@ final class BasicPlayer extends FrameLayout {
     }
     void cancelInput() {
         endHold();
+        hideLevel();
+        owner.previewScene(-1,0,false);
+        boolean seeking=tracking || scrubbing;
         long now=SystemClock.uptimeMillis();
         MotionEvent cancel=MotionEvent.obtain(now,now,MotionEvent.ACTION_CANCEL,0,0,0);
         detector.onTouchEvent(cancel);
@@ -289,6 +399,7 @@ final class BasicPlayer extends FrameLayout {
         removeCallbacks(hidePreview);
         clearPreview();
         showTime(position);
+        if(seeking)reveal();
     }
     @Override protected void onDetachedFromWindow() {
         cancelInput();
@@ -345,6 +456,16 @@ final class BasicPlayer extends FrameLayout {
         }
         private int clamp(int t) {return Math.max(0,Math.min(t,duration));}
     }
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        // SeekBar also invokes onStopTrackingTouch on cancellation.
+        if(event.getActionMasked()==MotionEvent.ACTION_CANCEL && tracking) {
+            tracking=false;
+            owner.previewScene(-1,0,false);
+            showTime(position);
+            reveal();
+        }
+        return super.dispatchTouchEvent(event);
+    }
     @Override public boolean performClick() {
         super.performClick();
         if(touchLocked)showUnlock();
@@ -381,7 +502,8 @@ final class BasicPlayer extends FrameLayout {
             endHold();
             if(vertical) {
                 vertical=false;
-                postDelayed(hidePreview,650);
+                if(action==MotionEvent.ACTION_CANCEL)hideLevel();
+                else postDelayed(hideMeter,650);
             }
         }
         if(scrubbing) {
@@ -392,8 +514,7 @@ final class BasicPlayer extends FrameLayout {
                     break;
                 case MotionEvent.ACTION_CANCEL:
                     scrubbing=false;
-                    vertical=true;
-                    clearPreview();
+                    owner.previewScene(-1,0,false);
                     showTime(position);
                     reveal();
                     break;

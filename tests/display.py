@@ -85,6 +85,38 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     press("toggle")
     page.wait_for_function("paused")
     position = page.evaluate("video.currentTime")
+    # Scrub the actual MP4 on another playhead and verify two different frames.
+    touch("touchStart", (120, 170))
+    touch("touchMove", (260, 170))
+    expect(loc("#scrubTime canvas")).to_be_visible()
+    assert 5 < page.evaluate("probeFrame.currentTime") - position < 7
+    page.evaluate("window.firstFrame=sceneCanvas.toDataURL()")
+    touch("touchMove", (530, 170))
+    page.wait_for_function("probeFrame.currentTime-video.currentTime>16 && firstFrame!==sceneCanvas.toDataURL()")
+    assert page.evaluate("video.currentTime") == position
+    touch("touchCancel")
+    expect(loc("#scrubTime")).to_be_hidden()
+    assert page.evaluate("probeFrame===null && video.currentTime") == position
+    bar = loc("#seek").bounding_box()
+    y = bar["y"] + bar["height"]/2
+    touch("touchStart", (bar["x"]+20, y))
+    touch("touchMove", (bar["x"]+bar["width"]*.70, y))
+    expect(loc("#scrubTime canvas")).to_be_visible()
+    page.wait_for_function("probeFrame.currentTime>20 && probeFrame.currentTime<22")
+    assert page.evaluate("video.currentTime") == position
+    touch("touchEnd")
+    page.wait_for_function("video.currentTime>20 && video.currentTime<22")
+    expect(loc("#scrubTime")).to_be_hidden()
+    committed = page.evaluate("video.currentTime")
+    touch("touchStart", (bar["x"]+bar["width"]*.70, y))
+    touch("touchMove", (bar["x"]+bar["width"]*.20, y))
+    expect(loc("#scrubTime canvas")).to_be_visible()
+    touch("touchCancel")
+    expect(loc("#scrubTime")).to_be_hidden()
+    assert page.evaluate("video.currentTime") == committed
+    page.evaluate("seekTo(1)")
+    page.wait_for_function("video.currentTime===1 && !video.seeking")
+    position = page.evaluate("video.currentTime")
     touch("touchStart", (110, 120))
     touch("touchMove", (110, 228))
     expect(loc("#levelMeter")).to_contain_text("밝기50%")

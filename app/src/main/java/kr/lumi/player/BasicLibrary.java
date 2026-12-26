@@ -268,6 +268,8 @@ final class BasicLibrary extends LinearLayout {
             addSetting("목록",null,"›",()->settingsPage(CATALOG));
         } else if(level==GENERAL) {
             addSetting("테마",null,THEMES[options.getInt("theme",0)]+"  ›",this::chooseTheme);
+            int delay=hideDelay(options);
+            addSetting("조작 버튼 자동 숨김",null,delayLabel(delay)+"  ›",this::chooseDelay);
             addCheck("자동 이어보기","재생 위치를 묻지 않고 마지막으로 본 곳부터 재생합니다.",
                     "autoResume",options.getBoolean("autoResume",false));
             addCheck("다음 영상 자동 재생","영상이 끝나면 목록의 다음 영상을 재생합니다.",
@@ -276,7 +278,7 @@ final class BasicLibrary extends LinearLayout {
                     "backgroundAudio",options.getBoolean("backgroundAudio",false));
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 0.0.11 (v11)",null,null);
+            addSetting("버전 기록","LumiPlayer 0.0.12 (v12)",null,null);
         } else {
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
             addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
@@ -332,6 +334,29 @@ final class BasicLibrary extends LinearLayout {
     private AlertDialog.Builder dialog() {
         return new AlertDialog.Builder(getContext(),dark?android.R.style.Theme_Material_Dialog_Alert:
                 android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
+
+    private static final int[] DELAYS={2,3,5,10,0};
+    static int hideDelay(SharedPreferences prefs) {
+        int seconds=prefs.getInt("hideDelay",3);
+        for(int delay:DELAYS)if(delay==seconds)return delay;
+        return 3;
+    }
+    private String delayLabel(int seconds) {
+        return seconds==0?"계속 표시":seconds+"초";
+    }
+    private void chooseDelay() {
+        String[] labels=new String[DELAYS.length];
+        int current=hideDelay(options),selected=0;
+        for(int i=0;i<DELAYS.length;i++) {
+            labels[i]=delayLabel(DELAYS[i]);
+            if(DELAYS[i]==current)selected=i;
+        }
+        dialog().setTitle("조작 버튼 자동 숨김").setSingleChoiceItems(labels,selected,(d,i)->{
+            d.dismiss();
+            options.edit().putInt("hideDelay",DELAYS[i]).apply();
+            settingsPage(GENERAL);
+        }).setNegativeButton("취소",null).show();
     }
 
     private void chooseTheme() {
@@ -392,7 +417,7 @@ final class BasicLibrary extends LinearLayout {
         } else {
             for(String key:options.getAll().keySet())
                 if(key.startsWith("aspect:") || key.startsWith("caption:") || key.startsWith("speed:"))edit.remove(key);
-            edit.remove("autoResume").remove("autoNext");
+            edit.remove("autoResume").remove("autoNext").remove("hideDelay");
             edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");
         }
         edit.apply();

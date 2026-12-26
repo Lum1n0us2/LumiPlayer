@@ -213,6 +213,8 @@ document.addEventListener('click',e=>{
     case 'settings': return openSettings();
     case 'general': case 'catalog': return settingsSection(a);
     case 'choose-theme': return chooseTheme();
+    case 'choose-delay': return chooseDelay();
+    case 'delay': prefs.hideDelay=i; return saveSettings();
     case 'theme': prefs.theme=i; applyTheme(); return saveSettings();
     case 'link-folder': return android.linkFolder();
     case 'unlink-folder': return android.unlinkFolder(b.dataset.key);

@@ -28,8 +28,8 @@ with sync_playwright() as p:
         window.Lumi={
           initialize(){libraryLoaded(sample,'full')}, theme(){},
           readSettings(){return localStorage.getItem('native') || '{}'},
-          saveSettings(theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext){
-              localStorage.setItem('native',JSON.stringify({theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext}));
+          saveSettings(theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext,hideDelay){
+              localStorage.setItem('native',JSON.stringify({theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext,hideDelay}));
           },
           linkedFolders(){return JSON.stringify(window.links || [])},
           linkFolder(){window.links=[{key:'abc',path:'Movies/<Trip>'}];refreshSettings()},
@@ -58,6 +58,12 @@ with sync_playwright() as p:
     expect(loc("#hero")).to_have_count(0)
     settings("general")
     expect(loc("#settingsPage h2")).to_have_text("일반")
+    expect(loc("#currentDelay")).to_have_text("3초")
+    click("choose-delay")
+    expect(loc(".delays button")).to_have_text(["2초","3초","5초","10초","계속 표시"])
+    loc(".delays button").last.click()
+    expect(loc("#currentDelay")).to_have_text("계속 표시")
+    assert page.evaluate("JSON.parse(Lumi.readSettings()).hideDelay === 0")
     expect(loc("#backgroundAudio")).not_to_be_checked()
     expect(loc("#autoResume")).not_to_be_checked()
     expect(loc("#autoNext")).to_be_checked()
@@ -119,8 +125,10 @@ with sync_playwright() as p:
     expect(loc("#backgroundAudio")).to_be_checked()
     expect(loc("#autoResume")).to_be_checked()
     expect(loc("#autoNext")).not_to_be_checked()
+    expect(loc("#currentDelay")).to_have_text("계속 표시")
     click("reset")
     click("confirm")
+    expect(loc("#currentDelay")).to_have_text("3초")
     expect(loc("#autoResume")).not_to_be_checked()
     expect(loc("#autoNext")).to_be_checked()
     expect(loc("#backgroundAudio")).not_to_be_checked()

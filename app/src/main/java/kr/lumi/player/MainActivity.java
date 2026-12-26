@@ -17,11 +17,13 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import androidx.media3.common.VideoSize;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.format.DateUtils;
@@ -56,6 +58,9 @@ public final class MainActivity extends Activity {
     private Runnable pendingPlayback;
     private boolean choosingCaption,resumeAfterPicker;
     private final ExecutorService subtitles=Executors.newSingleThreadExecutor();
+    private final ExecutorService frames=Executors.newSingleThreadExecutor();
+    private SeekPreview scene;
+    private long nextBatteryCheck;
     private static final String ORIGIN="https://app.lumi.invalid/";
     private static final String READ=Build.VERSION.SDK_INT>=33
             ? Manifest.permission.READ_MEDIA_VIDEO : Manifest.permission.READ_EXTERNAL_STORAGE;
@@ -408,18 +413,19 @@ public final class MainActivity extends Activity {
                 data.put("backgroundAudio",options.getBoolean("backgroundAudio",false));
                 data.put("autoResume",options.getBoolean("autoResume",false));
                 data.put("autoNext",options.getBoolean("autoNext",true));
+                data.put("hideDelay",BasicLibrary.hideDelay(options));
                 data.put("nomedia",options.getBoolean("nomedia",true));
                 data.put("showHidden",options.getBoolean("showHidden",false));
             } catch(org.json.JSONException e) {throw new IllegalStateException(e);}
             return data.toString();
         }
         @JavascriptInterface public void saveSettings(int theme,boolean nomedia,boolean hidden,boolean audio,
-                                                     boolean resume,boolean next) {
+                                                     boolean resume,boolean next,int hideDelay) {
             if(theme<0 || theme>2)return;
             boolean changed=nomedia!=options.getBoolean("nomedia",true) || hidden!=options.getBoolean("showHidden",false);
             options.edit().putInt("theme",theme).putBoolean("nomedia",nomedia).putBoolean("showHidden",hidden)
                     .putBoolean("backgroundAudio",audio).putBoolean("autoResume",resume)
-                    .putBoolean("autoNext",next).apply();
+                    .putBoolean("autoNext",next).putInt("hideDelay",hideDelay).apply();
             if(changed)ui.post(()->scan(null));
         }
         @JavascriptInterface public String linkedFolders() {return library.linked.links().toString();}
@@ -450,6 +456,9 @@ public final class MainActivity extends Activity {
             ui.post(()->requestVideo(id,position,ids,resume));
         }
         @JavascriptInterface public void control(String action,double value){ui.post(()->command(action,value));}
+        @JavascriptInterface public void preview(String id,int ms,int origin,boolean hold) {
+            ui.post(()->{if(videoId!=null && videoId.equals(id))previewScene(ms,origin,hold);});
+        }
         @JavascriptInterface public void inset(String id,double fraction) {
             ui.post(()->{if(videoId!=null && videoId.equals(id))captionInset(fraction);});
         }
@@ -552,8 +561,15 @@ public final class MainActivity extends Activity {
         if(enable && (!active || touchLocked || video==null))return false;
         return playback!=null && playback.ready() && playback.boost(enable);
     }
+    void previewScene(int ms,int origin,boolean hold) {
+        if(scene==null)return;
+        if(ms<0)scene.dismiss();
+        else if(active && visible && !touchLocked && !enteringPip && !isInPictureInPictureMode())
+            scene.show(ms,Math.max(0,origin),hold);
+    }
     private void cancelInput() {
         if(video==null)return;
+        if(scene!=null)scene.dismiss();
         holdSpeed(false);
         if(controller!=null)controller.cancelInput();
         else js("cancelGesture()");
@@ -659,6 +675,9 @@ public final class MainActivity extends Activity {
         if(visible)video.attach(playback.output());
         captions=new CaptionSession(this,playback,id,options,subtitles);
         root.addView(captions.view,1,new FrameLayout.LayoutParams(-1,-1));
+        scene=new SeekPreview(this,item.uri,frames);
+        root.addView(scene,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+        nextBatteryCheck=0;
         captions.autoLoad(item);
         if(controller!=null)controller.captionInset();
         else js("captionInset()");
@@ -684,12 +703,23 @@ public final class MainActivity extends Activity {
             ui.postDelayed(this,400);
         }
     };
+    private void batteryStatus() {
+        long now=SystemClock.elapsedRealtime();
+        if(now<nextBatteryCheck)return;
+        nextBatteryCheck=now+15000;
+        BatteryManager manager=getSystemService(BatteryManager.class);
+        int charge=manager==null?-1:manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        if(charge<0 || charge>100)charge=-1;
+        if(controller!=null)controller.battery(charge);
+        else js("batteryChanged("+JSONObject.quote(videoId)+","+charge+")");
+    }
     private void sync() {
         if(video==null || playback==null || !playback.ready())return;
         updatePlaybackOptions();
         boolean playing=playback.playing(),ended=playback.ended();
         int length=playback.duration(),now=playback.position();
         if(visible) {
+            batteryStatus();
             VideoSize size=playback.output().getVideoSize();
             video.size(Math.round(size.width*size.pixelWidthHeightRatio),size.height);
         }
@@ -703,6 +733,11 @@ public final class MainActivity extends Activity {
     private void releaseSurface() {
         ui.removeCallbacks(clock);
         if(video==null)return;
+        if(scene!=null) {
+            scene.dismiss();
+            root.removeView(scene);
+            scene=null;
+        }
         if(playbackMenu!=null) {
             playbackMenu.dismiss();
             playbackMenu=null;
@@ -920,6 +955,7 @@ public final class MainActivity extends Activity {
         if(watching)getContentResolver().unregisterContentObserver(changes);
         worker.shutdownNow();
         subtitles.shutdownNow();
+        frames.shutdown();
         ui.removeCallbacksAndMessages(null);
         if(browser!=null){root.removeView(browser);browser.destroy();}
         super.onDestroy();

@@ -1,8 +1,12 @@
 'use strict';
 let libraryScroll=0, section='root';
 const themeIcons=['Monitor','Sun','Moon'];
+const hideDelays=[2,3,5,10,0];
+const hideDelay=()=>hideDelays.includes(prefs.hideDelay)?prefs.hideDelay:3;
+const delayLabel=seconds=>seconds?seconds+'초':'계속 표시';
 function refreshSettings() {
   const theme=prefs.theme||0;
+  $('#currentDelay').textContent=delayLabel(hideDelay());
   $('#currentTheme').textContent=themeNames[theme];
   $('[data-action=choose-theme] svg').outerHTML=icon(themeIcons[theme]);
   $('#backgroundAudio').checked=!!prefs.backgroundAudio;
@@ -20,13 +24,19 @@ function refreshSettings() {
 function saveSettings() {
   localStorage.setItem('preferences',JSON.stringify(prefs));
   android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden,!!prefs.backgroundAudio,
-    !!prefs.autoResume,prefs.autoNext!==false);
+    !!prefs.autoResume,prefs.autoNext!==false,hideDelay());
   refreshSettings();
   checkFolder();
   render();
 }
 for(const key of ['nomedia','showHidden','backgroundAudio','autoResume','autoNext']) {
   $('#'+key).onchange=e=>{prefs[key]=e.target.checked;saveSettings()};
+}
+function chooseDelay() {
+  dialog('조작 버튼 자동 숨김',`<div class="themes delays">${hideDelays.map(seconds=>
+    `<button data-action="delay" data-i="${seconds}" aria-pressed="${seconds===hideDelay()}">${delayLabel(seconds)}${seconds===hideDelay()?icon('Check',20):''}</button>`
+  ).join('')}</div>`);
+  $('.delays [aria-pressed=true]').focus();
 }
 function chooseTheme() {
   dialog('테마',`<div class="themes">${themeNames.map((name,i)=>

@@ -24,8 +24,8 @@ function displayChanged(id,mode,locked,percent,movable,adjusted) {
 }
 
 function displayFeedback(text) {
-  clearTimeout(feedbackTimer);
-  scrubTime.textContent=text;
+  clearScene();
+  scrubTime.querySelector('span').textContent=text;
   scrubTime.hidden=false;
   feedbackTimer=setTimeout(()=>scrubTime.hidden=true,1000);
   reveal();
