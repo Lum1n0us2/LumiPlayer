@@ -66,7 +66,7 @@
         <span>설정 초기화<small>모든 설정을 기본값으로 되돌립니다.</small></span>
       </button>
       <div class="setting" data-icon="Info">
-        <span>버전 기록<small>LumiPlayer 0.0.7 (v7)</small></span>
+        <span>버전 기록<small>LumiPlayer 0.0.8 (v8)</small></span>
       </div>
     </div>
     <div id="settingsCatalog" hidden>
@@ -91,7 +91,11 @@
 <div id="controls">
 <div class="top">
 <button data-action="exit" data-icon="ArrowLeft" aria-label="목록으로 돌아가기"></button>
-<b></b><button data-action="heart" aria-label="즐겨찾기"></button>
+<b></b>
+<button data-action="resetZoom" id="resetZoom" aria-label="확대 및 위치 초기화" hidden></button>
+<button data-action="aspect" id="aspect" data-icon="aspect" aria-label="화면 비율 변경"><span>맞춤</span></button>
+<button data-action="rotation" id="rotation" aria-label="화면 회전 잠금" aria-pressed="false"></button>
+<button data-action="heart" aria-label="즐겨찾기"></button>
 </div>
 <div class="bottom">
 <span id="clock"></span>
@@ -117,5 +121,6 @@
 <script src="view-options.js"></script>
 <script src="library.js"></script>
 <script src="management.js"></script>
+<script src="video-display.js"></script>
 <script src="player.js"></script>
 </body></html>

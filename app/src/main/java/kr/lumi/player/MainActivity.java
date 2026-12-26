@@ -47,6 +47,8 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final int ACCESS=10, OPEN=11, LINK_FOLDER=12;
     private static final String ORIGIN="https://app.lumi.invalid/";
+    static final java.util.regex.Pattern UI_ASSET=java.util.regex.Pattern.compile(
+            "index\\.html|mark\\.svg|style\\.css|(library|icons|player|video-display|view-options|management)\\.js");
     private static final String READ=Build.VERSION.SDK_INT>=33
             ? Manifest.permission.READ_MEDIA_VIDEO : Manifest.permission.READ_EXTERNAL_STORAGE;
     private static final String LIMITED=Build.VERSION.SDK_INT>=34
@@ -59,6 +61,8 @@ public final class MainActivity extends Activity {
     private String videoId;
     private int startPosition,previousOrientation;
     private boolean visible,bound,completed;
+    private boolean rotationLocked;
+    private String lastDisplay;
     private PlaybackService playback;
     private boolean enteringPip,muted;
     private float speed=1f;
@@ -89,6 +93,15 @@ public final class MainActivity extends Activity {
         library=new VideoLibrary(getApplicationContext());
         files=new FileActions(this,library,worker,deleted->{
             if(deleted!=null) {
+                SharedPreferences.Editor edit=options.edit();
+                for(String key:options.getAll().keySet()) {
+                    if(!key.startsWith("aspect:"))continue;
+                    String id=key.substring(7);
+                    VideoLibrary.Target item=library.target(id);
+                    if(id.equals(deleted) || (deleted.endsWith("/") && item!=null && item.path.startsWith(deleted)))
+                        edit.remove(key);
+                }
+                edit.apply();
                 if(basic!=null)basic.discardDeleted(deleted);
                 else js("discardDeleted("+JSONObject.quote(deleted)+")");
             }
@@ -178,7 +191,7 @@ public final class MainActivity extends Activity {
                         byte[] data=library.thumbnail(path.substring(6),"1".equals(u.getQueryParameter("large")));
                         if(data!=null) return new WebResourceResponse("image/jpeg",null,new ByteArrayInputStream(data));
                     }
-                    if(path.matches("index\\.html|mark\\.svg|style\\.css|(library|icons|player|view-options|management)\\.js")) {
+                    if(UI_ASSET.matcher(path).matches()) {
                         String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?
                                 "text/css":path.endsWith(".svg")?"image/svg+xml":"text/html";
                         return new WebResourceResponse(type,"utf-8",getAssets().open(path));
@@ -383,6 +396,13 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void theme(boolean value){ui.post(()->{dark=value;systemBars();});}
         @JavascriptInterface public void play(String id,int position){ui.post(()->startVideo(id,position));}
         @JavascriptInterface public void control(String action,double value){ui.post(()->command(action,value));}
+        @JavascriptInterface public void transform(String id,double factor,double x,double y,double nextX,double nextY) {
+            ui.post(()->{
+                if(browser!=null && video!=null && videoId.equals(id))
+                    MainActivity.this.transform(browser,factor,x*browser.getWidth(),y*browser.getHeight(),
+                            nextX*browser.getWidth(),nextY*browser.getHeight());
+            });
+        }
         @JavascriptInterface public void finishApp(){ui.post(MainActivity.this::finish);}
     }
 
@@ -427,12 +447,34 @@ public final class MainActivity extends Activity {
 
     private void setFullscreen(boolean value) {
         if(fullscreen==value)return;
-        if(value)previousOrientation=getRequestedOrientation();
         fullscreen=value;
-        setRequestedOrientation(value?ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:previousOrientation);
+        if(!rotationLocked)updateOrientation();
         systemBars();
         if(controller!=null)controller.setFullscreen(value);
         else if(video!=null)js("fullscreenChanged("+value+")");
+    }
+    private void updateOrientation() {
+        setRequestedOrientation(rotationLocked?ActivityInfo.SCREEN_ORIENTATION_LOCKED:
+                fullscreen?ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:previousOrientation);
+    }
+    private void displayChanged() {
+        if(video==null)return;
+        VideoGeometry f=video.frame;
+        int percent=(int)Math.round(f.zoom*100);
+        String state=f.mode+","+rotationLocked+","+percent+","+f.canPan()+","+f.adjusted();
+        if(state.equals(lastDisplay))return;
+        lastDisplay=state;
+        if(controller!=null)controller.display(f.mode,rotationLocked,percent,f.adjusted());
+        else js("displayChanged("+JSONObject.quote(videoId)+","+state+")");
+    }
+    boolean canPan() {return video!=null && video.frame.canPan();}
+
+    void transform(View overlay,double factor,double x,double y,double nextX,double nextY) {
+        if(video==null || !visible)return;
+        // Convert overlay coordinates to the video centre, including any cutout margins.
+        double cx=video.getLeft()+video.getWidth()*.5-overlay.getLeft();
+        double cy=video.getTop()+video.getHeight()*.5-overlay.getTop();
+        video.transform(factor,x-cx,y-cy,nextX-cx,nextY-cy);
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
@@ -472,8 +514,10 @@ public final class MainActivity extends Activity {
         VideoLibrary.Target item=library.target(id);
         if(!bound || item==null || item.uri==null) {failure();return;}
         if(video!=null)releaseSurface();
+        else previousOrientation=getRequestedOrientation();
         videoId=id;
-        video=new VideoSurface(this);
+        lastDisplay=null;
+        video=new VideoSurface(this,options.getInt("aspect:"+id,VideoGeometry.FIT),this::displayChanged);
         systemBars();
         root.addView(video,0,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         if(basic!=null) {
@@ -484,6 +528,7 @@ public final class MainActivity extends Activity {
             }
             controller.track(id,item.name);
         }
+        displayChanged();
         startPosition=basic!=null?options.getInt("position:"+id,0):start;
         if(playback!=null)openMedia();
     }
@@ -540,6 +585,10 @@ public final class MainActivity extends Activity {
             if(playback!=null)playback.release();
             if(controller!=null) {root.removeView(controller);controller=null;}
             setFullscreen(false);
+            if(rotationLocked) {
+                rotationLocked=false;
+                updateOrientation();
+            }
             muted=enteringPip=false;
             speed=1f;
             if(basic!=null)basic.setVisibility(View.VISIBLE);
@@ -550,6 +599,22 @@ public final class MainActivity extends Activity {
         }
         if(video==null)return;
         if(action.equals("fullscreen")) {setFullscreen(value!=0);return;}
+        if(action.equals("rotation")) {
+            rotationLocked=value!=0;
+            updateOrientation();
+            displayChanged();
+            return;
+        }
+        if(action.equals("aspect")) {
+            int mode=(int)value;
+            if(mode<0 || mode>=VideoGeometry.COUNT)return;
+            video.select(mode);
+            String key="aspect:"+videoId;
+            if(mode==VideoGeometry.FIT)options.edit().remove(key).apply();
+            else options.edit().putInt(key,mode).apply();
+            return;
+        }
+        if(action.equals("resetZoom")) {video.select(video.frame.mode);return;}
         if(action.equals("pip")) {enterPip();return;}
         if(playback==null || !playback.ready())return;
         try {
@@ -579,11 +644,12 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=31)params.setAutoEnterEnabled(false);
         if(video.getGlobalVisibleRect(bounds) && bounds.height()>0) {
             // Keep portrait and ultrawide videos within the platform's legal aspect range.
-            int ratio=Math.round(1000f*bounds.width()/bounds.height());
+            int ratio=Math.round(1000f*video.getWidth()/Math.max(1,video.getHeight()));
             params.setAspectRatio(new Rational(Math.max(420,Math.min(2380,ratio)),1000));
             params.setSourceRectHint(bounds);
         }
         enteringPip=true;
+        video.pictureInPicture(true);
         showOverlay(false);
         try {
             if(enterPictureInPictureMode(params.build()))return;
@@ -591,6 +657,7 @@ public final class MainActivity extends Activity {
             // Device policy, app access or the current window mode can prevent PiP.
         }
         enteringPip=false;
+        video.pictureInPicture(false);
         showOverlay(true);
         Toast.makeText(this,"화면 속 화면을 열 수 없습니다. 앱의 화면 속 화면 권한을 확인하세요.",Toast.LENGTH_LONG).show();
     }
@@ -608,6 +675,7 @@ public final class MainActivity extends Activity {
     @Override public void onPictureInPictureModeChanged(boolean pip,Configuration config) {
         super.onPictureInPictureModeChanged(pip,config);
         enteringPip=false;
+        if(video!=null)video.pictureInPicture(pip);
         showOverlay(!pip);
     }
 
@@ -641,6 +709,7 @@ public final class MainActivity extends Activity {
         // the current window state even if the mode-change callback was skipped.
         if(video!=null && !isInPictureInPictureMode()) {
             enteringPip=false;
+            video.pictureInPicture(false);
             showOverlay(true);
         }
         loadLibrary();

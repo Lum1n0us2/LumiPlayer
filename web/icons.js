@@ -1,5 +1,8 @@
 // Lucide icons, see LICENSE-lucide.txt
 const paths={
+  "aspect": "<path d='M4,5H20Q22,5 22,7V17Q22,19 20,19H4Q2,19 2,17V7Q2,5 4,5ZM7,9H17V15H7Z'/>",
+  "rotation_open": "<path d='M3,10A9,9 0,0 1,18 5L21,8M21,3V8H16M21,14A9,9 0,0 1,6 19L3,16M3,21V16H8M10,7L17,14L14,17L7,10Z'/>",
+  "rotation_locked": "<path d='M3,10A9,9 0,0 1,18 5L21,8M21,3V8H16M21,14A9,9 0,0 1,6 19L3,16M3,21V16H8M9,11H15V16H9ZM10,11V9.5A2,2 0,0 1,14 9.5V11'/>",
   "PictureInPicture": "<rect x='2' y='4' width='20' height='16' rx='2'/><path d='m6 8 4 4m-4 0h4V8'/><rect x='13' y='12' width='6' height='5' rx='.6' fill='currentColor' stroke='none'/>",
   "Clapperboard": "<path d=\"M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z\"/><path d=\"m6.2 5.3 3.1 3.9\"/><path d=\"m12.4 3.4 3.1 4\"/><path d=\"M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"/>",
   "Folder": "<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>",

@@ -19,12 +19,16 @@ import java.util.List;
 /** Playback controls for devices using the native library instead of WebView. */
 @android.annotation.SuppressLint("ViewConstructor")
 final class BasicPlayer extends FrameLayout {
+    private static final String[] MODES={"화면 맞춤","화면 채우기","원본 크기","화면 비율 강제 맞춤"};
+    private static final String[] SHORT_MODES={"맞춤","채움","원본","늘림"};
     private final MainActivity owner;
     private final List<String> order;
     private final LinearLayout top,bottom;
-    private final TextView title,clock,preview;
-    private final ImageButton previous,toggle,next,back,expand;
-    private boolean fullscreen;
+    private final TextView title,clock,preview,aspect,resetZoom;
+    private final ImageButton previous,toggle,next,back,expand,rotation;
+    private boolean fullscreen,locked,pinch,panning;
+    private int mode;
+    private float centerX,centerY,span;
     private final SeekBar bar;
     private final GestureDetector detector;
     private int index,origin,target,position,duration;
@@ -37,17 +41,40 @@ final class BasicPlayer extends FrameLayout {
         this.owner=owner;
         this.order=order;
         setClickable(true);
+        setMotionEventSplittingEnabled(false);
         setContentDescription("재생 조작 버튼 표시 또는 숨기기");
         top=new LinearLayout(owner);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setBackgroundColor(0xc20d1016);
-        top.setPadding(dp(8),0,dp(16),0);
+        top.setPadding(dp(8),0,dp(8),0);
         back=button("목록으로 돌아가기",R.drawable.back,owner::onBackPressed);
         top.addView(back,dp(48),dp(48));
         title=label(16);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setSingleLine();
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        resetZoom=label(13);
+        resetZoom.setGravity(Gravity.CENTER);
+        resetZoom.setTextColor(0xff9bc9ff);
+        resetZoom.setOnClickListener(v->{
+            owner.command("resetZoom",0);
+            feedback(MODES[mode]);
+        });
+        top.addView(resetZoom,dp(58),dp(48));
+        aspect=label(14);
+        aspect.setGravity(Gravity.CENTER);
+        aspect.setCompoundDrawablesWithIntrinsicBounds(R.drawable.aspect,0,0,0);
+        aspect.setCompoundDrawablePadding(dp(4));
+        aspect.setOnClickListener(v->{
+            owner.command("aspect",(mode+1)%VideoGeometry.COUNT);
+            feedback(MODES[mode]);
+        });
+        top.addView(aspect,dp(72),dp(48));
+        rotation=button("화면 회전 잠금",R.drawable.rotation_open,()->{
+            owner.command("rotation",locked?0:1);
+            feedback(locked?"화면 회전 잠금":"화면 회전 잠금 해제");
+        });
+        top.addView(rotation,dp(48),dp(48));
         addView(top,new LayoutParams(-1,dp(56),Gravity.TOP));
 
         bottom=new LinearLayout(owner);
@@ -111,6 +138,20 @@ final class BasicPlayer extends FrameLayout {
         detector.setIsLongpressEnabled(false);
     }
 
+    void display(int mode,boolean locked,int percent,boolean adjusted) {
+        this.mode=mode;
+        this.locked=locked;
+        aspect.setText(SHORT_MODES[mode]);
+        aspect.setContentDescription("화면 비율 변경 · "+MODES[mode]);
+        rotation.setContentDescription(locked?"화면 회전 잠금 해제":"화면 회전 잠금");
+        rotation.setImageResource(locked?R.drawable.rotation_locked:R.drawable.rotation_open);
+        rotation.setColorFilter(locked?0xff9bc9ff:Color.WHITE);
+        resetZoom.setVisibility(adjusted?VISIBLE:GONE);
+        String level=percent+"%";
+        resetZoom.setText(level);
+        resetZoom.setContentDescription("확대 및 위치 초기화 · "+level);
+        if(pinch)feedback(level);
+    }
     void setFullscreen(boolean value) {
         fullscreen=value;
         expand.setImageResource(value?R.drawable.exit_fullscreen:R.drawable.fullscreen);
@@ -126,7 +167,7 @@ final class BasicPlayer extends FrameLayout {
         previous.setAlpha(previous.isEnabled()?1f:.35f);
         next.setAlpha(next.isEnabled()?1f:.35f);
         clearPreview();
-        tracking=scrubbing=false;
+        tracking=scrubbing=panning=pinch=false;
         sync(false,0,0);
         reveal();
     }
@@ -155,6 +196,13 @@ final class BasicPlayer extends FrameLayout {
     }
     private static String elapsed(int ms) {return DateUtils.formatElapsedTime(ms/1000);}
     private void clearPreview() {preview.setVisibility(GONE);}
+    private void feedback(String text) {
+        removeCallbacks(hidePreview);
+        preview.setText(text);
+        preview.setVisibility(VISIBLE);
+        postDelayed(hidePreview,1000);
+        reveal();
+    }
     private void preview(int value,boolean hold) {
         removeCallbacks(hidePreview);
         preview.setText(elapsed(value));
@@ -177,6 +225,7 @@ final class BasicPlayer extends FrameLayout {
     private final class Gestures extends GestureDetector.SimpleOnGestureListener {
         @Override public boolean onDown(MotionEvent e) {
             origin=position;
+            panning=owner.canPan();
             vertical=scrubbing=false;
             return true;
         }
@@ -193,6 +242,10 @@ final class BasicPlayer extends FrameLayout {
         }
         @Override public boolean onScroll(MotionEvent start,MotionEvent e,float dx,float dy) {
             if(start==null || vertical || e.getPointerCount()!=1)return false;
+            if(panning) {
+                owner.transform(BasicPlayer.this,1,e.getX()+dx,e.getY()+dy,e.getX(),e.getY());
+                return true;
+            }
             float distance=e.getX()-start.getX();
             if(!scrubbing && Math.abs(distance)<=Math.abs(e.getY()-start.getY())) {
                 vertical=true;
@@ -215,6 +268,30 @@ final class BasicPlayer extends FrameLayout {
     // Single taps call performClick from onSingleTapConfirmed, after the double-tap timeout.
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_POINTER_DOWN && !pinch) {
+            MotionEvent cancel=MotionEvent.obtain(event);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            detector.onTouchEvent(cancel);
+            cancel.recycle();
+            pinch=true;
+            scrubbing=false;
+            clearPreview();
+            showTime(position);
+        }
+        if(pinch) {
+            if(event.getPointerCount()==2 &&
+                    (action==MotionEvent.ACTION_POINTER_DOWN || action==MotionEvent.ACTION_MOVE)) {
+                float x=(event.getX(0)+event.getX(1))/2,y=(event.getY(0)+event.getY(1))/2;
+                float distance=(float)Math.hypot(event.getX(1)-event.getX(0),event.getY(1)-event.getY(0));
+                if(action==MotionEvent.ACTION_MOVE && span>0 && distance>0)
+                    owner.transform(this,distance/span,centerX,centerY,x,y);
+                centerX=x;centerY=y;span=distance;
+            } else span=0;
+            // Consume the remaining finger, so lifting it cannot skip or seek.
+            if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL)pinch=false;
+            return true;
+        }
         detector.onTouchEvent(event);
         if(scrubbing) {
             switch(event.getActionMasked()) {
@@ -223,7 +300,6 @@ final class BasicPlayer extends FrameLayout {
                     seek(target);
                     break;
                 case MotionEvent.ACTION_CANCEL:
-                case MotionEvent.ACTION_POINTER_DOWN:
                     scrubbing=false;
                     vertical=true;
                     clearPreview();

@@ -61,7 +61,7 @@ function confirmSettings(option) {
   const clear=option==='clear';
   dialog(clear?'사용 기록을 삭제할까요?':'설정을 초기화할까요?',
     `<p>${clear?'재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기는 유지됩니다.':
-    '테마, 백그라운드 오디오, 목록과 정렬 설정을 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.'}</p>
+    '영상별 화면 비율, 테마, 백그라운드 오디오, 목록과 정렬 설정을 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.'}</p>
     <div class="confirm"><button data-action="close">취소</button>
     <button class="primary" data-action="confirm" data-option="${option}">${clear?'기록 삭제':'초기화'}</button></div>`);
 }
@@ -176,6 +176,10 @@ function discardDeleted(key) {
 }
 function discardState(ids) {
   for(const id of ids)delete state[id];
+  if(prefs.videoModes){
+    for(const id of ids)delete prefs.videoModes[id];
+    localStorage.setItem('preferences',JSON.stringify(prefs));
+  }
   localStorage.setItem('video-state',JSON.stringify(state));
 }
 

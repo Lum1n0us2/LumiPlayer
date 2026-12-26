@@ -3,6 +3,8 @@ const player=$('#player'), video=$('video'), controls=$('#controls'), seek=$('#s
 const scrubTime=$('#scrubTime');
 let current=null, paused=true, muted=false, speed=1, timer, dragging=false, full=false;
 let playlist=[], index=-1, gesture=null, pendingTap=null, feedbackTimer;
+const pointers=new Map();
+let pinch=null;
 function reveal() {
   controls.classList.remove('off');
   clearTimeout(timer);
@@ -45,7 +47,7 @@ function playVideo(v) {
   const files=visibleFiles.includes(v)?visibleFiles:videos.filter(listed).sort(compare);
   playlist=files.map(item=>item.id);
   if(!playlist.includes(v.id))playlist=[v.id];
-  speed=1;muted=false;full=false;
+  speed=1;muted=false;full=rotationLocked=false;
   openTrack(playlist.indexOf(v.id));
 }
 function openTrack(next) {
@@ -57,6 +59,7 @@ function openTrack(next) {
   paused=true;
   document.body.classList.add('playing');
   player.hidden=false;
+  openDisplay(v.id);
   $('.top b').textContent=v.name;
   updateClock(v.position||0);syncButtons();reveal();
   if(android)return android.play(v.id,Math.round((v.position||0)*1000));
@@ -74,6 +77,7 @@ function exitPlayer(stoppedByAndroid=false) {
   cancelGesture();
   if(android) {if(!stoppedByAndroid)android.control('stop',0)}
   else {
+    if(rotationLocked)screen.orientation?.unlock?.();
     if(document.pictureInPictureElement===video)document.exitPictureInPicture().catch(()=>{});
     if(document.fullscreenElement)document.exitFullscreen();
     video.pause();video.removeAttribute('src');video.load();
@@ -97,6 +101,9 @@ function playerAction(action) {
   if(action==='previous-video')return openTrack(index-1);
   if(action==='next-video')return openTrack(index+1);
   if(action==='pip')return pictureInPicture();
+  if(action==='aspect')return changeAspect();
+  if(action==='rotation')return toggleRotation();
+  if(action==='resetZoom')return resetFrame();
   if(action==='toggle') {
     if(android) android.control(paused?'resume':'pause',0);
     else if(paused) video.play().catch(()=>playbackError()); else video.pause();
@@ -111,7 +118,7 @@ function playerAction(action) {
     else if(document.fullscreenElement)document.exitFullscreen();
     else if(player.requestFullscreen)player.requestFullscreen().then(async()=>{
       // Mobile browsers may support full screen but decline orientation locks.
-      try {if(document.fullscreenElement===player)await screen.orientation?.lock?.('landscape')} catch {}
+      try {if(document.fullscreenElement===player && !rotationLocked)await screen.orientation?.lock?.('landscape')} catch {}
     }).catch(()=>toast('전체 화면을 열 수 없습니다'));
     else if(video.webkitEnterFullscreen)video.webkitEnterFullscreen();
   }
@@ -152,12 +159,18 @@ function clearTap() {
   pendingTap=null;
 }
 function cancelGesture() {
+  pointers.clear();
+  pinch=null;
   clearTap();
   clearTimeout(feedbackTimer);
   scrubTime.hidden=true;
   if(gesture?.axis==='x' && current)updateClock(gesture.origin);
   dragging=false;
   gesture=null;
+}
+function midpoint() {
+  const [a,b]=pointers.values();
+  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:Math.hypot(b.x-a.x,b.y-a.y)};
 }
 function singleTap(x) {
   const side=x/player.clientWidth;
@@ -180,15 +193,33 @@ player.addEventListener('touchstart',e=>{
   if(e.cancelable && !e.target.closest('button,input'))e.preventDefault();
 },{passive:false});
 player.onpointerdown=e=>{
-  if(!e.isPrimary){cancelGesture();return}
   if(e.button!==0 || !current)return;
   if(e.target.closest('button,input')){clearTap();return}
+  if(!pointers.size && !e.isPrimary)return;
+  player.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size>1) {
+    clearTap();
+    if(gesture?.axis==='x')updateClock(gesture.origin);
+    gesture=null;dragging=false;
+    scrubTime.hidden=true;
+    pinch=midpoint();
+    return;
+  }
   // The second press can begin just before the timeout and end after it.
   if(pendingTap)clearTimeout(pendingTap.timer);
-  player.setPointerCapture(e.pointerId);
-  gesture={id:e.pointerId,x:e.clientX,y:e.clientY,origin:+seek.value};
+  gesture={id:e.pointerId,x:e.clientX,y:e.clientY,origin:+seek.value,pan:canPan};
 };
 player.onpointermove=e=>{
+  const point=pointers.get(e.pointerId);
+  if(point){point.x=e.clientX;point.y=e.clientY}
+  if(pinch) {
+    if(!point || pointers.size!==2)return;
+    const next=midpoint();
+    if(pinch.span && next.span)moveFrame(next.span/pinch.span,pinch.x,pinch.y,next.x,next.y);
+    pinch=next;
+    return;
+  }
   if(!gesture) {
     if(e.pointerType==='mouse')reveal();
     return;
@@ -198,7 +229,12 @@ player.onpointermove=e=>{
   if(!gesture.axis) {
     if(Math.max(Math.abs(dx),Math.abs(dy))<8)return;
     clearTap();
-    gesture.axis=Math.abs(dx)>Math.abs(dy)?'x':'y';
+    gesture.axis=gesture.pan?'pan':Math.abs(dx)>Math.abs(dy)?'x':'y';
+  }
+  if(gesture.axis==='pan') {
+    moveFrame(1,gesture.x,gesture.y,e.clientX,e.clientY);
+    gesture.x=e.clientX;gesture.y=e.clientY;
+    return;
   }
   if(gesture.axis!=='x')return;
   dragging=true;
@@ -209,6 +245,13 @@ player.onpointermove=e=>{
   reveal();
 };
 player.onpointerup=e=>{
+  pointers.delete(e.pointerId);
+  if(pinch) {
+    // Ignore the last finger until it lifts so a pinch never becomes a tap/seek.
+    if(!pointers.size)pinch=null;
+    else if(pointers.size===2)pinch=midpoint();
+    return;
+  }
   if(gesture?.id!==e.pointerId)return;
   const g=gesture;
   gesture=null;
@@ -219,7 +262,7 @@ player.onpointerup=e=>{
   } else if(!g.axis)tap(g.x,g.y);
 };
 player.onpointercancel=cancelGesture;
-player.onlostpointercapture=e=>{if(gesture?.id===e.pointerId)cancelGesture()};
+player.onlostpointercapture=e=>{if(pointers.has(e.pointerId))cancelGesture()};
 window.addEventListener('blur',cancelGesture);
 function fullscreenChanged(value) {
   full=value;
@@ -227,10 +270,18 @@ function fullscreenChanged(value) {
 }
 document.addEventListener('fullscreenchange',()=>{
   if(!document.fullscreenElement) {
+    rotationLocked=false;
     try {screen.orientation?.unlock?.()} catch {}
   }
   fullscreenChanged(document.fullscreenElement===player);
+  browserFrame.render();
 });
+window.addEventListener('resize',()=>{
+  if(!current)return;
+  cancelGesture();
+  browserFrame.render();
+});
+video.addEventListener('loadedmetadata',()=>browserFrame.render());
 document.addEventListener('visibilitychange',()=>{
   if(android || !current || document.pictureInPictureElement===video)return;
   if(document.hidden && !prefs.backgroundAudio)video.pause();

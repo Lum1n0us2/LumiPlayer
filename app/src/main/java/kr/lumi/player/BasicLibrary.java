@@ -272,7 +272,7 @@ final class BasicLibrary extends LinearLayout {
                     "backgroundAudio",options.getBoolean("backgroundAudio",false));
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 0.0.7 (v7)",null,null);
+            addSetting("버전 기록","LumiPlayer 0.0.8 (v8)",null,null);
         } else {
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
             addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
@@ -365,7 +365,7 @@ final class BasicLibrary extends LinearLayout {
     private void confirm(boolean clear) {
         dialog().setTitle(clear?"사용 기록을 삭제할까요?":"설정을 초기화할까요?")
                 .setMessage(clear?"재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기는 유지됩니다.":
-                        "테마, 백그라운드 오디오, 목록과 정렬 설정을 초기화합니다. 사용 기록과 즐겨찾기는 유지됩니다.")
+                        "영상별 화면 비율, 테마, 백그라운드 오디오, 목록과 정렬 설정을 초기화합니다. 사용 기록과 즐겨찾기는 유지됩니다.")
                 .setNegativeButton("취소",null).setPositiveButton(clear?"기록 삭제":"초기화",(d,i)->{
                     updateOptions(options,clear);
                     // Apply the change to the bundled UI if the device upgrades WebView later.
@@ -385,7 +385,10 @@ final class BasicLibrary extends LinearLayout {
         if(clear) {
             for(String key:options.getAll().keySet())
                 if(key.startsWith("seen:") || key.startsWith("status:") || key.startsWith("position:"))edit.remove(key);
-        } else edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");
+        } else {
+            for(String key:options.getAll().keySet())if(key.startsWith("aspect:"))edit.remove(key);
+            edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");
+        }
         edit.apply();
     }
     void discardDeleted(String key) {

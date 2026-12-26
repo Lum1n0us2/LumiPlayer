@@ -30,8 +30,15 @@ with sync_playwright() as p:
         window.Lumi={
           initialize(){libraryLoaded(rows,'full')}, theme(){},
           play(id,ms){calls.push(['play',id,ms]);tick(ms/1000,90,false,false,id)},
+          transform(id,factor,x,y,nextX,nextY){
+            calls.push(['transform',id,factor,x,y,nextX,nextY]);
+            displayChanged(id,displayMode,rotationLocked,200,true,true);
+          },
           control(key,val){
             calls.push([key,val]);
+            if(key==='aspect')displayChanged(current.id,val,rotationLocked,100,val===1,false);
+            if(key==='resetZoom')displayChanged(current.id,displayMode,rotationLocked,100,false,false);
+            if(key==='rotation')displayChanged(current.id,displayMode,!!val,100,false,false);
             if(key==='pause'||key==='resume'||key==='seek')
               tick(key==='seek'?val/1000:current.position,90,key==='seek'?paused:key==='pause');
           }
@@ -114,6 +121,32 @@ with sync_playwright() as p:
     touch("touchEnd")
     page.wait_for_timeout(350)
     assert page.evaluate("current.position") == 0
+
+    # Only video-relative coordinates should cross the WebView bridge.
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+        {"x": 120, "y": 370, "id": 1}, {"x": 240, "y": 370, "id": 2}]})
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+        {"x": 60, "y": 370, "id": 1}, {"x": 300, "y": 370, "id": 2}]})
+    touch("touchEnd")
+    expect(loc("#resetZoom")).to_contain_text("200%")
+    touch("touchStart", 90)
+    touch("touchMove", 270)
+    touch("touchEnd")
+    page.wait_for_timeout(350)
+    last = command()
+    assert last[:3] == ["transform", "2", 1] and last[3] == .25 and last[5] == .75, last
+    assert page.evaluate("current.position") == 0
+    press("resetZoom")
+    expect(loc("#resetZoom")).to_be_hidden()
+    for mode in [1, 2, 3, 0]:
+        press("aspect")
+        assert command() == ["aspect", mode]
+    press("rotation")
+    assert command() == ["rotation", 1]
+    expect(loc("#rotation")).to_have_attribute("aria-label", "화면 회전 잠금 해제")
+    press("rotation")
+    assert command() == ["rotation", 0]
+    expect(loc("#rotation")).to_have_attribute("aria-pressed", "false")
 
     # Full screen survives a track change. The first Back leaves full screen.
     press("fullscreen")
