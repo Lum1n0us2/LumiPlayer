@@ -146,7 +146,7 @@ function dialog(title,body) {
 function settings() {
   dialog('설정',`<h4>화면 모드</h4><div class="themes">${themeNames.map((theme,i)=>`<button data-action="theme" data-i="${i}" aria-pressed="${i===(prefs.theme||0)}">${icon(['Monitor','Sun','Moon'][i])}${theme}</button>`).join('')}</div>
     ${android?'<button data-action="refresh">동영상 새로고침</button><button data-action="grant">동영상 접근 권한 관리</button>':''}
-    <button data-action="clear">이어보기 기록 지우기</button><small>LumiPlayer · 0.0.1</small>`);
+    <button data-action="clear">이어보기 기록 지우기</button><small>LumiPlayer · 0.0.2</small>`);
 }
 function toggleFavorite(v) {
   v.favorite=!v.favorite; save(v); render();

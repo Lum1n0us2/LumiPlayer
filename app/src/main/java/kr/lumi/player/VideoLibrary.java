@@ -52,7 +52,7 @@ final class VideoLibrary {
             String[] columns = { Media._ID, Media.DISPLAY_NAME, Media.BUCKET_DISPLAY_NAME,
                     Media.SIZE, Media.DURATION, Media.DATE_MODIFIED };
             Uri collection = Media.EXTERNAL_CONTENT_URI;
-            try (Cursor cursor = resolver.query(collection, columns, null, null, null)) {
+            try (Cursor cursor = resolver.query(collection, columns, null, null, Media.DATE_MODIFIED+" DESC")) {
                 while (cursor != null && cursor.moveToNext()) {
                     Uri uri = ContentUris.withAppendedId(collection, cursor.getLong(0));
                     String id = "m" + cursor.getLong(0) + "_" + cursor.getLong(3);

@@ -1,0 +1,4 @@
+<resources>
+    <string name="video_count">모든 동영상  %1$d</string>
+    <string name="folder_duration">%1$s  ·  %2$02d:%3$02d</string>
+</resources>

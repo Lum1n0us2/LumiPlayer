@@ -43,6 +43,8 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView browser;
+    private BasicLibrary basic;
+    private android.widget.MediaController controller;
     private FrameLayout root;
     private VideoLibrary library;
     private VideoView video;
@@ -55,16 +57,6 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         library=new VideoLibrary(getApplicationContext());
         root=new FrameLayout(this);
-        browser=new WebView(this);
-        browser.setBackgroundColor(Color.TRANSPARENT);
-        // Only bundled scripts execute. No network permission or navigation.
-        browser.getSettings().setJavaScriptEnabled(true);
-        browser.getSettings().setDomStorageEnabled(true);
-        browser.getSettings().setAllowFileAccess(false);
-        browser.getSettings().setAllowContentAccess(false);
-        browser.setWebViewClient(new LocalAssets());
-        browser.addJavascriptInterface(new Bridge(),"Lumi");
-        root.addView(browser);
         setContentView(root);
         if(Build.VERSION.SDK_INT>=35) {
             root.setOnApplyWindowInsetsListener((view,insets)->{
@@ -75,10 +67,48 @@ public final class MainActivity extends Activity {
             });
         }
         systemBars();
+        // Old WebView builds lack parts of the shared stylesheet and can fail
+        // during renderer startup. Keep file access and playback independent.
+        android.content.pm.PackageInfo provider=WebView.getCurrentWebViewPackage();
+        int major=0;
+        if(provider!=null && provider.versionName!=null) {
+            try { major=Integer.parseInt(provider.versionName.split("[.]")[0]); }
+            catch(NumberFormatException ignored) {}
+        }
+        if(major<105) {useBasicLibrary();return;}
+        browser=new WebView(this);
+        browser.setBackgroundColor(Color.TRANSPARENT);
+        // Only bundled scripts execute. No network permission or navigation.
+        browser.getSettings().setJavaScriptEnabled(true);
+        browser.getSettings().setDomStorageEnabled(true);
+        browser.getSettings().setAllowFileAccess(false);
+        browser.getSettings().setAllowContentAccess(false);
+        browser.setWebViewClient(new LocalAssets());
+        browser.addJavascriptInterface(new Bridge(),"Lumi");
+        root.addView(browser);
         browser.loadUrl(ORIGIN+"index.html");
     }
 
+    private void useBasicLibrary() {
+        if(video!=null)command("stop",0);
+        if(browser!=null) {
+            root.removeView(browser);
+            browser.destroy();
+            browser=null;
+        }
+        dark=false;
+        systemBars();
+        basic=new BasicLibrary(this,library,worker,this::pickFile,this::requestAccess,id->startVideo(id,0));
+        root.addView(basic);
+        ready=true;
+        if(active)scan(null);
+    }
+
     private final class LocalAssets extends WebViewClient {
+        @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail) {
+            if(view==browser && !isDestroyed())useBasicLibrary();
+            return true;
+        }
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             return true;
         }
@@ -103,7 +133,7 @@ public final class MainActivity extends Activity {
     }
 
     private void js(String code) {
-        if(!isDestroyed()) browser.evaluateJavascript(code,null);
+        if(!isDestroyed() && browser!=null) browser.evaluateJavascript(code,null);
     }
     private boolean allowed(String permission) {
         return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;
@@ -127,13 +157,24 @@ public final class MainActivity extends Activity {
             try {
                 JSONArray rows=library.scan(!access.equals("denied"),picked);
                 String id=library.getSelectedId();
+                ui.post(()->{
+                    if(revision!=generation || isDestroyed() || basic==null)return;
+                    basic.show(rows,access);
+                    if(picked!=null) {
+                        if(id==null)failure(); else startVideo(id,0);
+                    }
+                });
                 String code="libraryLoaded("+rows+",'"+access+"')";
                 if(picked!=null) code+=id==null?";toast('파일을 열 수 없습니다')":
                         ";navigate(0);playVideo(byId("+JSONObject.quote(id)+"))";
                 String result=code;
                 ui.post(()->{if(revision==generation)js(result);});
             } catch(Exception error) {
-                ui.post(()->{if(revision==generation)js("libraryLoaded([],'error')");});
+                ui.post(()->{
+                    if(revision!=generation || isDestroyed())return;
+                    if(basic!=null)basic.show(new JSONArray(),"error");
+                    else js("libraryLoaded([],'error')");
+                });
             }
         });
     }
@@ -182,20 +223,38 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(flags);
     }
 
+    private void failure() {
+        if(basic==null)js("playbackError()");
+        else {
+            command("stop",0);
+            android.widget.Toast.makeText(this,"동영상을 열 수 없습니다",android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void startVideo(String id,int start) {
+        if(video!=null)return;
         Uri uri=library.find(id);
-        if(uri==null) {js("playbackError()");return;}
+        if(uri==null) {failure();return;}
         VideoView surface=new VideoView(this);
         video=surface;
         ended=false;
         systemBars();
         root.addView(surface,0,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        if(basic!=null) {
+            basic.setVisibility(View.GONE);
+            controller=new android.widget.MediaController(this);
+            surface.setMediaController(controller);
+        }
         surface.setOnPreparedListener(mp->{
             if(surface!=video)return;
             media=mp;
             if(start>0)surface.seekTo(start);
             if(active) surface.start();
-            clock.run();
+            if(basic==null)clock.run();
+            else {
+                if(active)controller.show();
+                surface.requestFocus();
+            }
         });
         surface.setOnCompletionListener(mp->{
             if(surface!=video)return;
@@ -203,11 +262,11 @@ public final class MainActivity extends Activity {
             sync();
         });
         surface.setOnErrorListener((mp,what,extra)->{
-            if(surface==video)js("playbackError()");
+            if(surface==video)failure();
             return true;
         });
         try {surface.setVideoURI(uri);}
-        catch(RuntimeException e){js("playbackError()");}
+        catch(RuntimeException e){failure();}
     }
 
     private final Runnable clock=new Runnable() {
@@ -218,7 +277,7 @@ public final class MainActivity extends Activity {
         }
     };
     private void sync() {
-        if(video==null||media==null)return;
+        if(video==null||media==null||basic!=null)return;
         boolean playing=video.isPlaying();
         if(playing)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -228,9 +287,11 @@ public final class MainActivity extends Activity {
         if(video==null)return;
         if(action.equals("stop")) {
             ui.removeCallbacks(clock);
+            if(controller!=null) {controller.hide();controller=null;}
             video.stopPlayback();
             root.removeView(video);
             video=null;media=null;fullscreen=false;
+            if(basic!=null)basic.setVisibility(View.VISIBLE);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             systemBars();
             return;
@@ -259,7 +320,11 @@ public final class MainActivity extends Activity {
         } catch(IllegalArgumentException | IllegalStateException e){js("toast('이 파일에서는 지원하지 않는 기능입니다')");}
     }
 
-    @Override public void onBackPressed(){if(ready)js("back()");else finish();}
+    @Override public void onBackPressed(){
+        if(basic!=null && video!=null)command("stop",0);
+        else if(ready && browser!=null)js("back()");
+        else finish();
+    }
     @Override protected void onPause(){
         active=false;
         if(video!=null && video.isPlaying()) command("pause",0);
@@ -283,8 +348,7 @@ public final class MainActivity extends Activity {
         command("stop",0);
         worker.shutdownNow();
         ui.removeCallbacksAndMessages(null);
-        root.removeView(browser);
-        browser.destroy();
+        if(browser!=null){root.removeView(browser);browser.destroy();}
         super.onDestroy();
     }
 }
