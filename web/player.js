@@ -7,6 +7,17 @@ let current=null, paused=true, muted=false, speed=1, timer, dragging=false, full
 let playlist=[], index=-1, gesture=null, pendingTap=null, feedbackTimer;
 const pointers=new Map();
 let pinch=null;
+$('#captions').hidden=!android;
+// The native subtitle layer stays above the video and below these transparent controls.
+function captionInset() {
+  if(!current || !android?.inset || !player.clientHeight)return;
+  const hidden=controls.hidden || controls.classList.contains('off');
+  android.inset(current.id,hidden?0:$('.bottom').offsetHeight/player.clientHeight);
+}
+if(android) {
+  new ResizeObserver(captionInset).observe($('.bottom'));
+  new MutationObserver(captionInset).observe(controls,{attributes:true,attributeFilter:['class','hidden']});
+}
 function reveal() {
   if(touchLocked)return;
   controls.classList.remove('off');
@@ -172,6 +183,7 @@ function playerAction(action) {
   if(action==='previous-video')return openTrack(index-1);
   if(action==='next-video')return openTrack(index+1);
   if(action==='pip')return pictureInPicture();
+  if(action==='captions')return android?.control('captions',0);
   if(action==='aspect')return changeAspect();
   if(action==='rotation')return toggleRotation();
   if(action==='resetZoom')return resetFrame();

@@ -25,15 +25,25 @@
 - **설정 → 일반 → 백그라운드 오디오 재생**은 처음에 꺼져 있습니다. 켜 두면 재생 중에 홈 화면으로 나가거나 다른 앱으로 전환하거나 기기 화면을 꺼도 소리가 이어집니다. 미디어 알림에서 일시 정지, 재생, 종료를 조작할 수 있습니다. 앱으로 돌아가면 그 시점부터 화면도 다시 표시됩니다. 음소거 상태이거나 오디오가 없는 영상은 백그라운드에서 재생하지 않습니다.
 - 오른쪽 아래의 **화면 속 화면(PiP)**을 누르면 작은 창에서 영상을 보며 다른 앱을 사용할 수 있습니다. 기기 지원과 앱의 화면 속 화면 권한이 필요합니다. 작은 창에서는 영상 전체를 보여 줍니다. 작은 창을 누른 뒤 확대 버튼으로 돌아오면 기존 화면 비율과 배율이 복원됩니다. 홈 버튼으로 나가면 자동으로 PiP를 시작하지 않습니다.
 - 파일 옆의 더보기 메뉴에서 즐겨찾기와 파일 정보를 확인할 수 있습니다. 설정은 별도 화면에서 열립니다.
-- **설정 → 일반 → 테마**에서 시스템 설정, 라이트, 다크 중 하나를 고를 수 있습니다. **사용 기록 삭제**는 재생 위치, 재생 기록과 검색 내용을 지웁니다. **설정 초기화**는 영상별 화면 비율, 테마, 백그라운드 오디오 재생, 목록 필터, 보기 및 정렬을 기본값으로 되돌립니다. 두 기능 모두 즐겨찾기와 실제 파일을 유지합니다. **버전 기록**에는 앱 버전이 표시됩니다.
+- **설정 → 일반 → 테마**에서 시스템 설정, 라이트, 다크 중 하나를 고를 수 있습니다. **사용 기록 삭제**는 재생 위치, 재생 기록과 검색 내용을 지웁니다. **설정 초기화**는 자막 모양과 싱크, 영상별 화면 비율, 테마, 백그라운드 오디오 재생, 목록 필터, 보기 및 정렬을 기본값으로 되돌립니다. 두 기능 모두 즐겨찾기와 실제 파일을 유지합니다. **버전 기록**에는 앱 버전이 표시됩니다.
 - **설정 → 목록**에서 **.nomedia 인식**과 **숨겨진 파일 표시**를 따로 설정합니다. 기본값은 각각 켜짐과 꺼짐입니다. 현재 폴더나 상위 폴더의 `.nomedia` 파일이 확인되면 해당 폴더 아래의 영상이 제외됩니다. 점으로 시작하는 파일이나 숨겨진 폴더 안의 영상을 보려면 숨겨진 파일 표시를 켜세요. 두 조건에 모두 해당하면 .nomedia 인식도 꺼야 합니다.
 - Android가 색인하지 않은 영상을 보려면 숨겨진 파일 표시를 켜거나 .nomedia 인식을 끈 다음 **폴더 연결**에서 로컬 폴더를 지정하세요. 상위 폴더까지 확인하려면 그 폴더를 연결하세요. Android가 읽기를 허용한 범위에서만 표시됩니다. 연결 해제는 폴더와 파일을 삭제하지 않습니다.
 
 첫 프레임률 조회에는 시간이 걸릴 수 있습니다. 값이 없는 영상은 정렬 방향에 관계없이 끝에 표시합니다. Android System WebView가 없거나 105 미만인 경우 또는 렌더링 프로세스 종료 시에는 폴더 탐색, 파일 관리, 정렬, 설정과 재생을 지원하는 기본 목록으로 전환합니다.
 
+## 자막과 오디오
+
+조작 버튼을 표시하고 **CC(자막 및 오디오)**를 누르세요. 일반 화면에서는 상단, 기본 Android 화면에서는 전체 화면 버튼 옆에 있습니다.
+
+- **자동 검색**은 같은 폴더에서 확장자를 제외한 이름이 일치하는 자막을 찾습니다. `여행.mkv`라면 `여행.srt`, `여행.smi`, `여행.ass` 순으로 읽을 수 있는 첫 파일을 엽니다. Android에서 자막 접근을 제한하면 **설정 → 목록 → 폴더 연결**로 해당 폴더를 연결한 다음 영상을 다시 여세요.
+- **외부 자막 열기**로 이름이나 폴더가 다른 자막도 선택할 수 있습니다. 파일 선택기를 닫으면 이전 재생 상태로 돌아갑니다. 직접 선택한 파일은 현재 영상을 닫을 때까지 사용합니다. 최대 4MiB의 UTF-8, UTF-16(BOM 포함), CP949, EUC-KR 자막을 읽습니다.
+- **자막**에서 불러온 파일, 영상에 들어 있는 자막 트랙 또는 **자막 끄기**를 선택합니다. **오디오**에서 음성 트랙을 바꿉니다. 트랙 지원은 파일 형식과 기기 코덱에 따라 달라집니다.
+- **자막 싱크**의 −는 자막을 먼저, +는 나중에 보여 줍니다. 0.1초 또는 1초씩 최대 30초까지 조절할 수 있습니다. 시간 값을 누르면 0초로 돌아갑니다. 영상별로 값을 기억합니다.
+- **글자 크기**, **자막 위치**, **색상**, **테두리**는 모든 영상에 적용합니다. 자막 위치 값이 클수록 자막이 올라갑니다. 화면에 맞게 대사를 표시하며 고급 ASS 애니메이션과 효과는 재현하지 않습니다. 이미지 자막은 글자 모양을 변경할 수 없습니다.
+
 ## 구조와 권한
 
-Java로 구현한 앱이 MediaStore와 시스템 문서 선택기를 통해 동영상에 접근합니다. Android MediaPlayer가 재생을 맡고 SurfaceView가 영상을 표시합니다. 코덱 지원 범위는 기기에 따라 달라집니다. 백그라운드 오디오를 켜면 미디어 재생용 포그라운드 서비스와 MediaSession을 사용합니다. 화면을 꺼도 재생을 유지하기 위해 FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, WAKE_LOCK 권한을 선언합니다. 앱의 로컬 HTML, CSS, JavaScript 화면은 WebView에서 실행됩니다. 외부 페이지 이동을 차단하고 인터넷 권한을 요청하지 않습니다. 즐겨찾기와 재생 위치는 앱 내부에 저장합니다.
+Java로 구현한 앱이 MediaStore와 시스템 문서 선택기를 통해 동영상에 접근합니다. AndroidX Media3 ExoPlayer가 재생을 맡고 SurfaceView가 영상, SubtitleView가 자막을 표시합니다. Media3가 네트워크 상태 확인 권한(ACCESS_NETWORK_STATE)을 포함합니다. 코덱 지원 범위는 기기에 따라 달라집니다. 백그라운드 오디오를 켜면 미디어 재생용 포그라운드 서비스와 MediaSession을 사용합니다. 화면을 꺼도 재생을 유지하기 위해 FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, WAKE_LOCK 권한을 선언합니다. 앱의 로컬 HTML, CSS, JavaScript 화면은 WebView에서 실행됩니다. 외부 페이지 이동을 차단하고 인터넷 권한을 요청하지 않습니다. 즐겨찾기와 재생 위치는 앱 내부에 저장합니다.
 
 Android 12L 이하는 READ_EXTERNAL_STORAGE, Android 13 이상은 READ_MEDIA_VIDEO를 사용합니다. Android 14 이상에서는 READ_MEDIA_VISUAL_USER_SELECTED도 요청합니다. Android 9 이하에서 파일을 변경할 때만 WRITE_EXTERNAL_STORAGE 권한을 추가로 요청합니다. Android 10 이상에서는 시스템 승인 절차를 따릅니다. 폴더 이름 변경과 삭제에는 작업할 폴더를 매번 직접 확인합니다. 목록에서 명시적으로 연결한 폴더만 읽기 권한을 저장하며 **해제**를 누르면 해당 권한을 반환합니다.
 
@@ -48,7 +58,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 디버그 키와 릴리즈 키가 다르면 같은 기기에 덮어 설치할 수 없습니다. 기존 앱 삭제 시 저장한 설정과 재생 기록도 지워집니다.
 
-브라우저에서 공용 UI를 확인하려면 `python3 -m http.server 3000 --directory web`을 실행하고 로컬 주소를 여세요. 브라우저에서 이름 변경과 삭제는 현재 탭의 미리보기에만 적용됩니다. 실제 파일 변경은 Android 앱에서만 할 수 있습니다. Python Playwright, Chromium, FFmpeg를 설치한 환경에서 다음 검사를 실행할 수 있습니다.
+브라우저에서 공용 UI를 확인하려면 `python3 -m http.server 3000 --directory web`을 실행하고 로컬 주소를 여세요. 브라우저에서 이름 변경과 삭제는 현재 탭의 미리보기에만 적용됩니다. 파일 변경과 CC 메뉴는 Android 앱에서 사용할 수 있습니다. Python Playwright, Chromium, FFmpeg를 설치한 환경에서 다음 검사를 실행할 수 있습니다.
 
 - `python3 tests/library.py`로 MP4 재생과 파일 목록 동작을 검사합니다.
 - `python3 tests/sorting.py`로 정렬과 표시 설정, 폴더 탐색, 제한된 접근 상태의 UI를 검사합니다.
@@ -57,15 +67,16 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - `python3 tests/playback.py`는 Android 연결을 모의해 터치 잠금, 제스처별 명령, 이전·다음 순서, 버튼 배치, 전체 화면 전환과 PiP 요청을 확인합니다.
 - `python3 tests/display.py`는 가로와 세로 MP4를 생성해 속도 복원, 밝기와 음량 표시, 터치 잠금, 표시 모드, 두 손가락 확대 및 축소, 이동 범위와 설정 복원을 검사합니다.
 
-디버그 빌드 후 폴더 권한, 목록 필터, 영상 크기와 이동 범위, 밝기와 음량의 변화량, APK의 WebView 파일을 검사할 수 있습니다.
+디버그 빌드 후 폴더 권한, 목록 필터, 영상 크기와 이동 범위, 밝기와 음량의 변화량, 한글 자막 인코딩과 SMI 변환, APK의 WebView 파일을 검사할 수 있습니다.
 
 ```sh
 classes="app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes:$ANDROID_HOME/platforms/android-35/android.jar"
-javac -cp "$classes" -d build/checks tests/FolderChecks.java tests/ListFilterChecks.java tests/VideoGeometryChecks.java tests/PlayerLevelsChecks.java tests/AssetChecks.java
+javac -cp "$classes" -d build/checks tests/FolderChecks.java tests/ListFilterChecks.java tests/VideoGeometryChecks.java tests/PlayerLevelsChecks.java tests/CaptionTextChecks.java tests/AssetChecks.java
 java -ea -cp "build/checks:$classes" kr.lumi.player.FolderChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.ListFilterChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.VideoGeometryChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.PlayerLevelsChecks
+java -ea -cp "build/checks:$classes" kr.lumi.player.CaptionTextChecks
 java -ea -cp "build/checks:$classes" kr.lumi.player.AssetChecks
 ```
 

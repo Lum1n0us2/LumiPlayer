@@ -14,7 +14,7 @@ import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.graphics.Color;
 import android.graphics.Rect;
-import android.media.MediaPlayer;
+import androidx.media3.common.VideoSize;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -45,10 +45,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int ACCESS=10, OPEN=11, LINK_FOLDER=12;
+    private static final int ACCESS=10, OPEN=11, LINK_FOLDER=12, CAPTION=13;
+    private CaptionSession captions;
+    private boolean choosingCaption,resumeAfterPicker;
+    private final ExecutorService subtitles=Executors.newSingleThreadExecutor();
     private static final String ORIGIN="https://app.lumi.invalid/";
-    static final java.util.regex.Pattern UI_ASSET=java.util.regex.Pattern.compile(
-            "index\\.html|mark\\.svg|style\\.css|(library|icons|player|video-display|view-options|management)\\.js");
     private static final String READ=Build.VERSION.SDK_INT>=33
             ? Manifest.permission.READ_MEDIA_VIDEO : Manifest.permission.READ_EXTERNAL_STORAGE;
     private static final String LIMITED=Build.VERSION.SDK_INT>=34
@@ -96,8 +97,8 @@ public final class MainActivity extends Activity {
             if(deleted!=null) {
                 SharedPreferences.Editor edit=options.edit();
                 for(String key:options.getAll().keySet()) {
-                    if(!key.startsWith("aspect:"))continue;
-                    String id=key.substring(7);
+                    if(!key.startsWith("aspect:") && !key.startsWith("caption:sync:"))continue;
+                    String id=key.substring(key.lastIndexOf(':')+1);
                     VideoLibrary.Target item=library.target(id);
                     if(id.equals(deleted) || (deleted.endsWith("/") && item!=null && item.path.startsWith(deleted)))
                         edit.remove(key);
@@ -175,7 +176,9 @@ public final class MainActivity extends Activity {
         if(active)loadLibrary();
     }
 
-    private final class LocalAssets extends WebViewClient {
+    final class LocalAssets extends WebViewClient {
+        static final java.util.regex.Pattern UI_ASSET=java.util.regex.Pattern.compile(
+                "index\\.html|mark\\.svg|style\\.css|(library|icons|player|video-display|view-options|management)\\.js");
         @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail) {
             if(view==browser && !isDestroyed())useBasicLibrary();
             return true;
@@ -298,6 +301,28 @@ public final class MainActivity extends Activity {
         try { picking=true; startActivityForResult(intent,OPEN); }
         catch(ActivityNotFoundException e) {picking=false;js("toast('파일 선택기를 열 수 없습니다')");}
     }
+    void pickCaption() {
+        if(captions==null || !active || picking)return;
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        // Android document providers use several unrelated MIME types for SMI and ASS.
+        try {
+            startActivityForResult(picker,CAPTION);
+            picking=choosingCaption=true;
+            resumeAfterPicker=playback.playing();
+            command("pause",0);
+        } catch(ActivityNotFoundException e) {
+            Toast.makeText(this,"자막 파일 선택기를 열 수 없습니다",Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    void captionInset(double fraction) {
+        if(captions==null || !Double.isFinite(fraction))return;
+        int bottom=(int)Math.round(root.getHeight()*Math.min(.55,Math.max(0,fraction)));
+        captions.view.setPadding(0,0,0,bottom);
+    }
+
     void linkFolder() {
         if(picking || files.busy() || !active)return;
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -321,6 +346,12 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==CAPTION) {
+            choosingCaption=false;
+            if(captions!=null && result==RESULT_OK && data!=null && data.getData()!=null)
+                captions.selected(data.getData());
+            return;
+        }
         if(request==LINK_FOLDER) {
             if(result==RESULT_OK && data!=null && data.getData()!=null) {
                 boolean added=library.linked.link(data.getData());
@@ -397,6 +428,9 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void theme(boolean value){ui.post(()->{dark=value;systemBars();});}
         @JavascriptInterface public void play(String id,int position){ui.post(()->startVideo(id,position));}
         @JavascriptInterface public void control(String action,double value){ui.post(()->command(action,value));}
+        @JavascriptInterface public void inset(String id,double fraction) {
+            ui.post(()->{if(videoId!=null && videoId.equals(id))captionInset(fraction);});
+        }
         @JavascriptInterface public void level(String id,boolean volume,double distance,boolean first) {
             ui.post(()->{
                 if(videoId!=null && videoId.equals(id))adjustLevel(volume,distance,first);
@@ -577,6 +611,13 @@ public final class MainActivity extends Activity {
         }
         if(video==null)return;
         video.attach(playback.output());
+        if(captions==null) {
+            captions=new CaptionSession(this,playback,videoId,options,subtitles);
+            root.addView(captions.view,1,new FrameLayout.LayoutParams(-1,-1));
+            captions.autoLoad(item);
+            if(controller!=null)controller.captionInset();
+            else js("captionInset()");
+        }
         if(basic!=null)basic.markPlayed(videoId,false);
         ui.removeCallbacks(clock);
         clock.run();
@@ -594,8 +635,8 @@ public final class MainActivity extends Activity {
         boolean playing=playback.playing(),ended=playback.ended();
         int length=playback.duration(),now=playback.position();
         if(visible) {
-            MediaPlayer mp=playback.output();
-            video.size(mp.getVideoWidth(),mp.getVideoHeight());
+            VideoSize size=playback.output().getVideoSize();
+            video.size(Math.round(size.width*size.pixelWidthHeightRatio),size.height);
         }
         video.setKeepScreenOn(playing && visible);
         if(controller!=null) {
@@ -609,6 +650,12 @@ public final class MainActivity extends Activity {
         if(video==null)return;
         if(basic!=null && playback!=null && playback.ready())
             options.edit().putInt("position:"+videoId,playback.ended()?0:playback.position()).apply();
+        if(captions!=null) {
+            captions.close();
+            root.removeView(captions.view);
+            captions=null;
+        }
+        choosingCaption=resumeAfterPicker=false;
         video.attach(null);
         root.removeView(video);
         video=null;
@@ -645,6 +692,10 @@ public final class MainActivity extends Activity {
             return;
         }
         if(touchLocked && !action.equals("pause"))return;
+        if(action.equals("captions")) {
+            if(captions!=null && active)captions.open();
+            return;
+        }
         if(action.equals("fullscreen")) {setFullscreen(value!=0);return;}
         if(action.equals("rotation")) {
             rotationLocked=value!=0;
@@ -663,10 +714,11 @@ public final class MainActivity extends Activity {
         }
         if(action.equals("resetZoom")) {video.select(video.frame.mode);return;}
         if(action.equals("pip")) {enterPip();return;}
-        if(playback==null || !playback.ready())return;
+        if(playback==null)return;
+        if(action.equals("pause")) {playback.pause();return;}
+        if(!playback.ready())return;
         try {
             switch(action) {
-                case "pause": playback.pause();break;
                 case "resume": playback.play();break;
                 case "seek": playback.seek((int)value);break;
                 case "mute": muted=value!=0;playback.mute(muted);break;
@@ -725,6 +777,8 @@ public final class MainActivity extends Activity {
         enteringPip=false;
         if(video!=null)video.pictureInPicture(pip);
         showOverlay(!pip);
+        if(captions!=null)captions.style();
+        if(pip)captionInset(0);
     }
 
     @Override public void onBackPressed(){
@@ -759,6 +813,10 @@ public final class MainActivity extends Activity {
         // A quick return can coalesce the PiP callbacks. Restore controls from
         // the current window state even if the mode-change callback was skipped.
         if(video!=null && !isInPictureInPictureMode()) {
+            if(resumeAfterPicker && !choosingCaption) {
+                resumeAfterPicker=false;
+                command("resume",0);
+            }
             if(levels!=null)levels.applyBrightness(true);
             enteringPip=false;
             video.pictureInPicture(false);
@@ -771,7 +829,7 @@ public final class MainActivity extends Activity {
         visible=false;
         ui.removeCallbacks(clock);
         if(video!=null) {
-            if(audioInBackground()) {
+            if(choosingCaption || audioInBackground()) {
                 sync();
                 video.attach(null);
             } else closePlayer();
@@ -786,6 +844,7 @@ public final class MainActivity extends Activity {
         generation++;
         if(watching)getContentResolver().unregisterContentObserver(changes);
         worker.shutdownNow();
+        subtitles.shutdownNow();
         ui.removeCallbacksAndMessages(null);
         if(browser!=null){root.removeView(browser);browser.destroy();}
         super.onDestroy();

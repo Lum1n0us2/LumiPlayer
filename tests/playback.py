@@ -29,6 +29,7 @@ with sync_playwright() as p:
         ].map(([id,name,path,favorite])=>({id,name,path,favorite,thumb:'mark.svg?v=1',duration:90,position:20}));
         window.Lumi={
           initialize(){libraryLoaded(rows,'full')}, theme(){},
+          inset(id,fraction){window.captionMargin=fraction},
           play(id,ms){calls.push(['play',id,ms]);tick(ms/1000,90,false,false,id)},
           level(id,volume,distance,first){
             calls.push(['level',id,volume,distance,first]);
@@ -87,6 +88,10 @@ with sync_playwright() as p:
     tap(314, 343)
     page.wait_for_timeout(360)
     assert page.evaluate("calls") == [["play", "2", 20000], ["pause", 0]]
+    page.evaluate("reveal()")
+    press("captions")
+    assert command() == ["captions", 0]
+    page.wait_for_function("captionMargin>0 && captionMargin<0.5")
     tap(319, 350)
     page.wait_for_function("current.position===30")
     tap(30, 350)
@@ -149,6 +154,8 @@ with sync_playwright() as p:
     page.evaluate("reveal()")
     press("lock")
     expect(loc("#controls")).to_be_hidden()
+    page.wait_for_function("captionMargin===0")
+    page.evaluate("playerAction('captions')")
     assert command() == ["touchLock", 1]
     count = page.evaluate("calls.length")
     tap(35, 345)

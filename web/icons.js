@@ -1,5 +1,6 @@
 // Lucide icons, see LICENSE-lucide.txt
 const paths={
+  "Captions": "<rect x='2' y='4' width='20' height='16' rx='2'/><path d='M10 10Q6 7 6 12T10 14M18 10Q14 7 14 12T18 14'/>",
   "Lock": "<rect x='4' y='10' width='16' height='11' rx='2'/><path d='M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2'/>",
   "FastForward": "<path d='m3 5 9 7-9 7zM12 5l9 7-9 7z'/>",
   "aspect": "<path d='M4,5H20Q22,5 22,7V17Q22,19 20,19H4Q2,19 2,17V7Q2,5 4,5ZM7,9H17V15H7Z'/>",

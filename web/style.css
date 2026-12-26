@@ -119,6 +119,10 @@ video{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);object-f
   #aspect svg{display:none}
   #controls #resetZoom,#controls #aspect{padding-inline:3px}
 }
+@media(max-width:359px){
+  .native #resetZoom svg{display:none}
+  .native #controls .top button{min-width:42px}
+}
 .bottom{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding-bottom:max(12px,env(safe-area-inset-bottom));font-variant-numeric:tabular-nums}
 #touchLock{grid-area:2/1;justify-self:start}
 #clock{grid-area:2/1;font-size:14px;margin-left:52px;white-space:nowrap}

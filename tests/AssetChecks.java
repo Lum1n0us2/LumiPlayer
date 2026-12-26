@@ -13,14 +13,14 @@ final class AssetChecks {
         try(ZipFile apk=new ZipFile("app/build/outputs/apk/debug/app-debug.apk")) {
             while(links.find()) {
                 String name=links.group(1);
-                assert MainActivity.UI_ASSET.matcher(name).matches():"Blocked by WebView: "+name;
+                assert MainActivity.LocalAssets.UI_ASSET.matcher(name).matches():"Blocked by WebView: "+name;
                 assert apk.getEntry("assets/"+name)!=null:"Missing from APK: "+name;
                 count++;
             }
         }
         assert count>0;
-        assert !MainActivity.UI_ASSET.matcher("../player.js").matches();
-        assert !MainActivity.UI_ASSET.matcher("demo/clip.mp4").matches();
+        assert !MainActivity.LocalAssets.UI_ASSET.matcher("../player.js").matches();
+        assert !MainActivity.LocalAssets.UI_ASSET.matcher("demo/clip.mp4").matches();
         System.out.println("Bundled WebView assets checked: "+count);
     }
 }

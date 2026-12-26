@@ -272,7 +272,7 @@ final class BasicLibrary extends LinearLayout {
                     "backgroundAudio",options.getBoolean("backgroundAudio",false));
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 0.0.9 (v9)",null,null);
+            addSetting("버전 기록","LumiPlayer 0.0.10 (v10)",null,null);
         } else {
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
             addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
@@ -386,7 +386,8 @@ final class BasicLibrary extends LinearLayout {
             for(String key:options.getAll().keySet())
                 if(key.startsWith("seen:") || key.startsWith("status:") || key.startsWith("position:"))edit.remove(key);
         } else {
-            for(String key:options.getAll().keySet())if(key.startsWith("aspect:"))edit.remove(key);
+            for(String key:options.getAll().keySet())
+                if(key.startsWith("aspect:") || key.startsWith("caption:"))edit.remove(key);
             edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");
         }
         edit.apply();

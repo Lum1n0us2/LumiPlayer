@@ -11,9 +11,17 @@ android {
         applicationId 'kr.lumi.player'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName "0.0.9"
+        versionCode 10
+        versionName "0.0.10"
     }
     sourceSets.main.assets.srcDirs = ['../web']
     androidResources { ignoreAssetsPattern = 'demo:!.git:!.svn:.*:!CVS:!thumbs.db:!picasa.ini:!*~' }
+}
+
+dependencies {
+    // Media3 1.10 and newer require compileSdk 36.
+    def media3 = "1.9.5"
+    compileOnly "androidx.annotation:annotation:1.6.0"
+    implementation "androidx.media3:media3-exoplayer:$media3"
+    implementation "androidx.media3:media3-ui:$media3"
 }

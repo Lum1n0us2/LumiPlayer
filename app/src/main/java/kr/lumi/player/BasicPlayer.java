@@ -90,6 +90,7 @@ final class BasicPlayer extends FrameLayout {
         info.setGravity(Gravity.CENTER_VERTICAL);
         info.addView(clock,new LinearLayout.LayoutParams(0,-2,1));
         expand=button("전체 화면",R.drawable.fullscreen,()->owner.command("fullscreen",fullscreen?0:1));
+        info.addView(button("자막 및 오디오",R.drawable.captions,()->owner.command("captions",0)),dp(48),dp(44));
         info.addView(expand,dp(48),dp(44));
         bottom.addView(info,-1,-2);
         bar=new SeekBar(owner);
@@ -155,6 +156,7 @@ final class BasicPlayer extends FrameLayout {
         LayoutParams unlockParams=new LayoutParams(-2,dp(48),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
         unlockParams.bottomMargin=dp(24);
         addView(unlock,unlockParams);
+        bottom.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->captionInset());
         detector=new GestureDetector(owner,new Gestures());
     }
 
@@ -237,6 +239,9 @@ final class BasicPlayer extends FrameLayout {
         reveal();
     }
     void reveal() {showBars(true);}
+    void captionInset() {
+        owner.captionInset(bottom.getVisibility()==VISIBLE && getHeight()>0?(double)bottom.getHeight()/getHeight():0);
+    }
     private void showBars(boolean show) {
         removeCallbacks(hide);
         if(touchLocked) {
@@ -245,6 +250,7 @@ final class BasicPlayer extends FrameLayout {
         }
         top.setVisibility(show?VISIBLE:GONE);
         bottom.setVisibility(show?VISIBLE:GONE);
+        captionInset();
         if(show && playing && !tracking && !scrubbing)postDelayed(hide,3100);
     }
 
