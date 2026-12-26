@@ -3,6 +3,10 @@ plugins { id 'com.android.application' }
 android {
     namespace 'kr.lumi.player'
     compileSdk 35
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
     defaultConfig {
         applicationId 'kr.lumi.player'
         minSdk 26

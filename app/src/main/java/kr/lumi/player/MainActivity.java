@@ -1,0 +1,290 @@
+package kr.lumi.player;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.VideoView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final int ACCESS=10, OPEN=11;
+    private static final String ORIGIN="https://app.lumi.invalid/";
+    private static final String READ=Build.VERSION.SDK_INT>=33
+            ? Manifest.permission.READ_MEDIA_VIDEO : Manifest.permission.READ_EXTERNAL_STORAGE;
+    private static final String LIMITED=Build.VERSION.SDK_INT>=34
+            ? Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED : "";
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private WebView browser;
+    private FrameLayout root;
+    private VideoLibrary library;
+    private VideoView video;
+    private MediaPlayer media;
+    private boolean ready, active, dark, fullscreen, ended;
+    private int generation;
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        library=new VideoLibrary(getApplicationContext());
+        root=new FrameLayout(this);
+        browser=new WebView(this);
+        browser.setBackgroundColor(Color.TRANSPARENT);
+        // Only bundled scripts execute. No network permission or navigation.
+        browser.getSettings().setJavaScriptEnabled(true);
+        browser.getSettings().setDomStorageEnabled(true);
+        browser.getSettings().setAllowFileAccess(false);
+        browser.getSettings().setAllowContentAccess(false);
+        browser.setWebViewClient(new LocalAssets());
+        browser.addJavascriptInterface(new Bridge(),"Lumi");
+        root.addView(browser);
+        setContentView(root);
+        if(Build.VERSION.SDK_INT>=35) {
+            root.setOnApplyWindowInsetsListener((view,insets)->{
+                android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        systemBars();
+        browser.loadUrl(ORIGIN+"index.html");
+    }
+
+    private final class LocalAssets extends WebViewClient {
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return true;
+        }
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+            Uri u=req.getUrl();
+            if(u.toString().startsWith(ORIGIN)) {
+                String path=u.getPath().substring(1);
+                try {
+                    if(path.startsWith("thumb/")) {
+                        byte[] data=library.thumbnail(path.substring(6),"1".equals(u.getQueryParameter("large")));
+                        if(data!=null) return new WebResourceResponse("image/jpeg",null,new ByteArrayInputStream(data));
+                    }
+                    if(path.matches("index\\.html|mark\\.svg|style\\.css|(library|icons|player)\\.js")) {
+                        String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?
+                                "text/css":path.endsWith(".svg")?"image/svg+xml":"text/html";
+                        return new WebResourceResponse(type,"utf-8",getAssets().open(path));
+                    }
+                } catch(IOException ignored) {}
+            }
+            return new WebResourceResponse("text/plain","utf-8",404,"Not Found",null,null);
+        }
+    }
+
+    private void js(String code) {
+        if(!isDestroyed()) browser.evaluateJavascript(code,null);
+    }
+    private boolean allowed(String permission) {
+        return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;
+    }
+    private boolean hasLimitedAccess() {
+        return Build.VERSION.SDK_INT>=34 && allowed(LIMITED);
+    }
+    private void requestAccess() {
+        if(allowed(READ) || (getPreferences(0).getBoolean("asked",false)
+                && !hasLimitedAccess() && !shouldShowRequestPermissionRationale(READ))) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
+        } else {
+            getPreferences(0).edit().putBoolean("asked",true).apply();
+            requestPermissions(Build.VERSION.SDK_INT>=34?new String[]{READ,LIMITED}:new String[]{READ},ACCESS);
+        }
+    }
+    private void scan(Uri picked) {
+        final int revision=++generation;
+        final String access=allowed(READ)?"full":hasLimitedAccess()?"limited":"denied";
+        worker.execute(()->{
+            try {
+                JSONArray rows=library.scan(!access.equals("denied"),picked);
+                String id=library.getSelectedId();
+                String code="libraryLoaded("+rows+",'"+access+"')";
+                if(picked!=null) code+=id==null?";toast('파일을 열 수 없습니다')":
+                        ";navigate(0);playVideo(byId("+JSONObject.quote(id)+"))";
+                String result=code;
+                ui.post(()->{if(revision==generation)js(result);});
+            } catch(Exception error) {
+                ui.post(()->{if(revision==generation)js("libraryLoaded([],'error')");});
+            }
+        });
+    }
+    private boolean picking;
+    private void pickFile() {
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*")
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { picking=true; startActivityForResult(intent,OPEN); }
+        catch(ActivityNotFoundException e) {picking=false;js("toast('파일 선택기를 열 수 없습니다')");}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request!=OPEN) return;
+        Uri uri=result==RESULT_OK && data!=null?data.getData():null;
+        if(uri!=null) {
+            try {getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+            catch(SecurityException ignored) {}
+            scan(uri);
+        }
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request==ACCESS)scan(null);
+    }
+
+    private final class Bridge {
+        @JavascriptInterface public void refresh(){ui.post(()->{ready=true;scan(null);});}
+        @JavascriptInterface public void pick(){ui.post(MainActivity.this::pickFile);}
+        @JavascriptInterface public void grant(){ui.post(MainActivity.this::requestAccess);}
+        @JavascriptInterface public void theme(boolean value){ui.post(()->{dark=value;systemBars();});}
+        @JavascriptInterface public void play(String id,int position){ui.post(()->startVideo(id,position));}
+        @JavascriptInterface public void control(String action,double value){ui.post(()->command(action,value));}
+        @JavascriptInterface public void finishApp(){ui.post(MainActivity.this::finish);}
+    }
+
+    private void systemBars() {
+        boolean night=dark || video!=null;
+        int color=night?Color.rgb(25,26,28):Color.WHITE;
+        root.setBackgroundColor(color);
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+        int flags=night?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        if(fullscreen) flags|=View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                |View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+    }
+
+    private void startVideo(String id,int start) {
+        Uri uri=library.find(id);
+        if(uri==null) {js("playbackError()");return;}
+        VideoView surface=new VideoView(this);
+        video=surface;
+        ended=false;
+        systemBars();
+        root.addView(surface,0,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        surface.setOnPreparedListener(mp->{
+            if(surface!=video)return;
+            media=mp;
+            if(start>0)surface.seekTo(start);
+            if(active) surface.start();
+            clock.run();
+        });
+        surface.setOnCompletionListener(mp->{
+            if(surface!=video)return;
+            ended=true;
+            sync();
+        });
+        surface.setOnErrorListener((mp,what,extra)->{
+            if(surface==video)js("playbackError()");
+            return true;
+        });
+        try {surface.setVideoURI(uri);}
+        catch(RuntimeException e){js("playbackError()");}
+    }
+
+    private final Runnable clock=new Runnable() {
+        @Override public void run(){
+            if(video==null)return;
+            sync();
+            ui.postDelayed(this,400);
+        }
+    };
+    private void sync() {
+        if(video==null||media==null)return;
+        boolean playing=video.isPlaying();
+        if(playing)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        js("tick("+video.getCurrentPosition()/1000d+","+video.getDuration()/1000d+","+!playing+","+ended+")");
+    }
+    private void command(String action,double value) {
+        if(video==null)return;
+        if(action.equals("stop")) {
+            ui.removeCallbacks(clock);
+            video.stopPlayback();
+            root.removeView(video);
+            video=null;media=null;fullscreen=false;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            systemBars();
+            return;
+        }
+        if(media==null)return;
+        try {
+            switch(action) {
+                case "pause": video.pause(); break;
+                case "resume":
+                    if(ended)video.seekTo(0);
+                    ended=false;video.start();break;
+                case "seek":
+                    ended=false;
+                    media.seekTo((long)value,MediaPlayer.SEEK_CLOSEST);
+                    break;
+                case "mute":
+                    float level=value==0?1:0;media.setVolume(level,level);break;
+                case "speed":
+                    boolean paused=!video.isPlaying();
+                    media.setPlaybackParams(media.getPlaybackParams().setSpeed((float)value));
+                    if(paused)video.pause();
+                    break;
+                case "fullscreen": fullscreen=value!=0;systemBars();break;
+            }
+            sync();
+        } catch(IllegalArgumentException | IllegalStateException e){js("toast('이 파일에서는 지원하지 않는 기능입니다')");}
+    }
+
+    @Override public void onBackPressed(){if(ready)js("back()");else finish();}
+    @Override protected void onPause(){
+        active=false;
+        if(video!=null && video.isPlaying()) command("pause",0);
+        super.onPause();
+    }
+    @Override protected void onResume(){
+        super.onResume();active=true;systemBars();
+        if(ready&&!picking && video==null)scan(null);
+        picking=false;
+    }
+    @Override protected void onStop(){
+        // A detached VideoView releases its MediaPlayer. Preserve the resume point
+        // instead of retaining a stale instance or playing in the background.
+        if(video!=null) {
+            command("stop",0);
+            js("exitPlayer()");
+        }
+        super.onStop();
+    }
+    @Override protected void onDestroy(){
+        command("stop",0);
+        worker.shutdownNow();
+        ui.removeCallbacksAndMessages(null);
+        root.removeView(browser);
+        browser.destroy();
+        super.onDestroy();
+    }
+}

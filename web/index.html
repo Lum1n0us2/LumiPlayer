@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>LumiPlayer</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="mark.svg">
+</head>
+<body>
+<div id="library">
+<header><div class="wrap toolbar">
+<button id="home" data-action="home"><img src="mark.svg" alt="">LumiPlayer</button>
+<nav aria-label="보관함"></nav>
+<div class="actions">
+<button data-action="search" aria-label="검색" data-icon="Search"></button>
+<button data-action="settings" aria-label="설정" data-icon="Settings"></button>
+<span class="divider"></span>
+<button data-action="open" class="primary" data-icon="Plus" aria-label="파일 열기"><span>파일 열기</span></button>
+</div>
+</div></header>
+<main class="wrap">
+<div id="searchBox" hidden>
+<i data-icon="Search"></i>
+<input id="search" type="search" autocomplete="off" aria-label="동영상 검색" placeholder="동영상 이름 검색">
+<button data-action="close-search" aria-label="검색 닫기" data-icon="X"></button>
+</div>
+<div id="banner"></div>
+<div id="heading"></div>
+<div id="items"></div>
+</main>
+<input type="file" id="file" accept="video/*" multiple hidden>
+</div>
+<section id="player" hidden aria-label="동영상 재생">
+<video playsinline preload="metadata"></video>
+<div id="controls">
+<div class="top">
+<button data-action="exit" data-icon="ArrowLeft" aria-label="목록으로 돌아가기"></button>
+<b></b><button data-action="heart" aria-label="즐겨찾기"></button>
+</div>
+<div class="transport">
+<button data-action="rewind" aria-label="10초 뒤로" data-icon="RotateCcw"><small>10</small></button>
+<button data-action="toggle" id="toggle" aria-label="재생"></button>
+<button data-action="forward" aria-label="10초 앞으로" data-icon="RotateCw"><small>10</small></button>
+</div>
+<div class="bottom">
+<input id="seek" aria-label="재생 위치" type="range" min="0" max="1" step="0.1" value="0">
+<div class="strip"><span id="clock"></span>
+<button data-action="speed" id="speed" aria-label="재생 속도">1×</button>
+<button data-action="mute" id="mute" data-icon="Volume2" aria-label="음소거"></button>
+<button data-action="fullscreen" id="expand" data-icon="Maximize" aria-label="전체 화면"></button>
+</div></div></div>
+</section>
+<div id="shade" hidden><div id="panel" tabindex="-1" role="dialog" aria-modal="true"></div></div>
+<div id="toast" role="status" hidden></div>
+<script src="icons.js"></script>
+<script src="library.js"></script>
+<script src="player.js"></script>
+</body></html>
