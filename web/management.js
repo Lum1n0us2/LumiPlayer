@@ -179,6 +179,27 @@ function settingsSection(next) {
   const focus=section==='root' && previous!=='root' ? `[data-action="${previous}"]` : '#settingsPage [data-action=back]';
   $(focus).focus({preventScroll:true});
 }
+// The trial uses the same preferences. Re-read them before another edit in the
+// original screen can overwrite a change made in Compose.
+function trialChanged() {
+  if(!android?.readSettings)return;
+  const updated=JSON.parse(android.readSettings());
+  for(const key of ['theme','hideDelay','autoResume','autoNext','backgroundAudio',
+    'resumeAfterInterruption',...Object.keys(controlDefaults)]) {
+    if(Object.hasOwn(updated,key))prefs[key]=updated[key];
+  }
+  writeLocal('preferences',prefs);
+  applyTheme();
+  refreshSettings();
+}
+if(android?.trial) {
+  const trial=document.createElement('button');
+  trial.className='setting';
+  trial.id='trialScreens';
+  trial.innerHTML=icon('SlidersHorizontal')+'새 화면 체험<i>'+icon('ChevronRight')+'</i>';
+  trial.onclick=()=>android.trial();
+  $('#settingsRoot').append(trial);
+}
 function openSettings() {
   $('#toast').hidden=true;
   libraryScroll=window.scrollY;
@@ -309,24 +330,26 @@ function selection() {
   const directOnly=android && !folders.length && files.length>0 && files.every(v=>v.direct);
   return {folders,files,foldersOnly,directOnly,summary};
 }
+function syncEntrySelection(entry) {
+  const active=selected.has(keyOf(entry));
+  if(entry.classList.contains('selected')===active)return;
+  entry.classList.toggle('selected',active);
+  if(active) {
+    entry.setAttribute('aria-pressed','true');
+    entry.insertAdjacentHTML('beforeend',`<i class="check">${icon('Check',16)}</i>`);
+  } else {
+    entry.removeAttribute('aria-pressed');
+    entry.querySelector('.check')?.remove();
+  }
+}
 function syncSelection() {
   if(selected.size) {
     const keys=new Set(orderedKeys());
     for(const group of paneGroups)keys.add(group.path);
     for(const key of selected.keys())if(!keys.has(key))selected.delete(key);
   }
-  for(const entry of $('#libraryMain').querySelectorAll(selected.size?'.entry':'.entry.selected')) {
-    const active=selected.has(keyOf(entry));
-    if(entry.classList.contains('selected')===active)continue;
-    entry.classList.toggle('selected',active);
-    if(active) {
-      entry.setAttribute('aria-pressed','true');
-      entry.insertAdjacentHTML('beforeend',`<i class="check">${icon('Check',16)}</i>`);
-    } else {
-      entry.removeAttribute('aria-pressed');
-      entry.querySelector('.check')?.remove();
-    }
-  }
+  for(const entry of $('#libraryMain').querySelectorAll(selected.size?'.entry':'.entry.selected'))
+    syncEntrySelection(entry);
   bar.hidden=!selected.size;
   $('#library').classList.toggle('selecting',!!selected.size);
   if(!selected.size)return;

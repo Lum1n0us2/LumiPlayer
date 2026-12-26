@@ -56,7 +56,7 @@ final class BasicPlayer extends FrameLayout {
     BasicPlayer(MainActivity owner) {
         super(owner);
         this.owner=owner;
-        preferences=owner.getSharedPreferences("basicLibrary",0);
+        preferences=Records.open(owner);
         setClickable(true);
         setWillNotDraw(false);
         setMotionEventSplittingEnabled(false);

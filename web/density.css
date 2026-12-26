@@ -24,7 +24,7 @@
 #items.list .entry{padding-block:calc(14px * var(--spacing))}
 #items.list .thumb{width:min(var(--list-thumb),var(--max-thumb,100%))}
 #items.list .details{flex:1}
-#items button,#moreItems{min-height:48px;min-width:48px}
+#items button{min-height:48px;min-width:48px}
 #items .folder .details{padding-right:0}
 #items .folder .details small{white-space:normal;overflow-wrap:anywhere}
 #items .card .details{padding-right:48px;min-height:48px}

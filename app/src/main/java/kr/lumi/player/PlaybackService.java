@@ -112,7 +112,11 @@ public final class PlaybackService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
-        options=getSharedPreferences("basicLibrary",MODE_PRIVATE);
+        options=Records.open(this);
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        savePosition();
     }
     @Override public IBinder onBind(Intent intent) {return new LocalBinder();}
     void observe(Listener callback) {listener=callback;}

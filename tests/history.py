@@ -33,6 +33,16 @@ with sync_playwright() as p:
           theme(){},control(){},
           initialize(){libraryLoaded(['legacy','recent','ambiguous','new','invalid'].map(sample),'full')},
           readHistory(){return localStorage.service},
+          syncFavorites(data){
+            const change=JSON.parse(data);
+            if(window.fullDisk)return null;
+            const ids=new Set(JSON.parse(localStorage.nativeFavorites||'[]'));
+            if(!change.initial || !localStorage.nativeFavorites){
+              for(const [id,on] of Object.entries(change.values))on?ids.add(id):ids.delete(id);
+            }
+            localStorage.nativeFavorites=JSON.stringify([...ids]);
+            return localStorage.nativeFavorites;
+          },
           importHistory(data){
             window.imported=JSON.parse(data);
             if(!localStorage.retired)localStorage.service=JSON.stringify({...imported,...saved()});
@@ -105,29 +115,53 @@ with sync_playwright() as p:
     assert run("byId('legacy').favorite && !byId('legacy').position && !state.legacy.seen")
     expect(loc("#hero")).to_have_count(0)
 
+    # H1. The WebView and Compose projection use the same native favorites.
+    assert run("JSON.parse(localStorage.nativeFavorites)") == ["legacy"]
+    run("window.fullDisk=true;toggleFavorite(byId('legacy'))")
+    assert run("byId('legacy').favorite")
+    run("window.fullDisk=false;toggleFavorite(byId('legacy'));toggleFavorite(byId('new'))")
+    assert run("JSON.parse(localStorage.nativeFavorites)") == ["new"]
+    run("localStorage['video-state']=JSON.stringify({legacy:{favorite:true}})")
+    page.reload()
+    assert run("!byId('legacy').favorite && byId('new').favorite && !saved().new")
+    assert run("JSON.parse(localStorage['video-state']).new.favorite")
+
     # A4. Keep a partially visible top row beyond the first 72 items. A refresh may remove it.
     run("""list=true;libraryLoaded(Array.from({length:100},(_,i)=>({
         ...sample('f'+(i+1)),path:'Folder '+(i+1)+'/Sub/',modified:100-i
     })),'full');window.scrollTo(0,document.body.scrollHeight)""")
-    expect(loc(".folder")).to_have_count(100)
+    expect(loc('[data-folder="Folder 100/"]')).to_be_visible()
+    assert run("displayedGroups.length===100") and loc(".folder").count()<72
+    run("mediaRows.item(79).scrollIntoView()")
     row = loc('[data-folder="Folder 80/"]')
     row.evaluate("el=>{el.scrollIntoView();scrollBy(0,13)}")
+    # Let the scroll handler rebind rows and verify the requested partial row
+    # is still first, rather than recording a position snapped to its neighbor.
+    def settle():
+        run("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))")
+
+    settle()
     offset = row.bounding_box()["y"]
+    assert abs(offset+13) <= 1
     scroll = run("scrollY")
     page.touchscreen.tap(120, 30)
+    assert run("folder==='Folder 80/'")
     loc(".folder").tap()
     page.keyboard.press("Escape")
     expect(loc(".folder")).to_contain_text("Sub")
     page.keyboard.press("Escape")
+    settle()
     assert abs(row.bounding_box()["y"] - offset) <= 1
     assert abs(run("scrollY") - scroll) <= 1
     neighbor = loc('[data-folder="Folder 81/"]')
     page.touchscreen.tap(120, neighbor.bounding_box()["y"] + 35)
     run("libraryDelta([],['f4','f80'],'full')")
     page.keyboard.press("Escape")
+    settle()
     assert abs(neighbor.bounding_box()["y"] - offset) <= 1
     page.touchscreen.tap(120, neighbor.bounding_box()["y"] + 35)
     run("libraryDelta([],['f81'],'full')")
+    settle()
     assert abs(loc('[data-folder="Folder 82/"]').bounding_box()["y"] - offset) <= 1
     assert not errors, errors
     browser.close()

@@ -92,7 +92,9 @@ with sync_playwright() as p:
     expect(loc("#heading b")).to_have_text("19999")
     expect(loc(".card").nth(1)).to_contain_text("바뀐 파일")
     page.evaluate("window.scrollTo(0,document.body.scrollHeight)")
-    page.wait_for_function("document.querySelectorAll('.card').length>72")
+    page.wait_for_function("document.querySelector('.card[data-id=m0]')")
+    assert loc(".card").count() < 72
+    assert loc(".card[data-id=m19999]").count() == 0
     page.evaluate("window.scrollTo(0,0)")
     click("settings")
     click("catalog")

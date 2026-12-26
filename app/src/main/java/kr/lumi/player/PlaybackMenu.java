@@ -57,6 +57,7 @@ final class PlaybackMenu extends PlayerSheet {
         }
         speed=choice("재생 속도",this::chooseSpeed);
         timer=choice("취침 타이머",this::chooseTimer);
+        content.addView(action("새 조작 화면 체험",()->TrialScreens.player(this,service)),-1,-2);
         actionRows(content,new TextView[]{
                 chip("장면 저장",()->{dismiss();owner.command("capture",0);}),
                 chip("재생 정보",()->{dismiss();owner.command("info",0);})});
@@ -187,7 +188,16 @@ final class PlaybackMenu extends PlayerSheet {
     private boolean sameSession() {
         return owner.canCapture() && service.ready() && temporary==service.temporary() && id.equals(service.id());
     }
-    private void addBookmark() {
+    void returnFromTrial() {
+        if(!showing)return;
+        if(!sameSession()) {dismiss();return;}
+        restoreAfterTrial();
+        refresh();
+    }
+    java.util.List<Mark> trialMarks() {return new java.util.ArrayList<>(marks.entries.values());}
+    void editTrialMark(Mark mark) {edit(mark,false,false,null);}
+
+    void addBookmark() {
         if(capturing || !sameSession())return;
         if(service.framePending()) {toast("프레임 이동이 끝난 뒤 다시 시도하세요.");return;}
         int position=service.framePosition();
@@ -296,6 +306,7 @@ final class PlaybackMenu extends PlayerSheet {
             marks.stage(edit,id);
             edit.apply();
         }
+        TrialScreens.rowsChanged(owner);
     }
 
     private void showBookmarks() {

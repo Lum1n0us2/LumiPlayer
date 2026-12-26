@@ -24,7 +24,6 @@
 #folderPane .selected{padding-left:42px}
 #folderPane .check{top:calc(50% - 12px)}
 #folderPane .check svg{color:white}
-#folderPane [data-action=more-folders]{justify-content:center;color:var(--tint)}
 .selecting #folderPane{padding-bottom:150px}
 @media(max-width:767px){#folderPane{padding-top:18px;max-height:calc(100dvh - 72px)}}
 
@@ -135,3 +134,7 @@
 #library .selectionActions button{min-height:60px;overflow-wrap:anywhere}
 /* A translated pressed card would also shift its saved scroll anchor. */
 #libraryMain .entry:active{transform:none;opacity:.85}
+
+/* Row measurements preserve the scroll anchor as recycled items change height. */
+#items,#folderPane{overflow-anchor:none}
+main>.accessNote{margin-bottom:16px}

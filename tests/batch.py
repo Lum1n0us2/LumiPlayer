@@ -80,8 +80,11 @@ with sync_playwright() as p:
         page.set_viewport_size(dict(width=width,height=height))
         assert run("""document.documentElement.scrollWidth<=innerWidth &&
             document.getElementById('selectionBar').scrollWidth<=innerWidth""")
+    page.wait_for_function("layoutWidth===innerWidth && layoutHeight===innerHeight")
     run("scrollTo(0,document.body.scrollHeight)")
-    expect(loc(".entry.selected")).to_have_count(120)
+    page.wait_for_function("mediaRows.end===120")
+    assert run("selected.size===120 && selection().files.length===120")
+    assert 0 < loc(".entry.selected").count() == loc("#items .entry").count() < 120
     click("share")
     assert run("requested.action==='share' && !requested.folder && requested.ids.length===120")
     assert set(run("requested.ids")) == {f"clip{i}" for i in range(120)}
@@ -116,6 +119,8 @@ with sync_playwright() as p:
     assert run("JSON.parse(localStorage.folders).pinned[0]==='여행2/'")
 
     loc('nav button').nth(1).click()
+    # The localized title order can put clip0 beyond the initial viewport.
+    run("mediaRows.item(visibleFiles.indexOf(byId('clip0'))).scrollIntoView({block:'center'})")
     hold('[data-id=clip0].card .entry')
     loc('[data-id=clip1].card .entry').click()
     click("selection-more")

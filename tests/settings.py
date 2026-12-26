@@ -33,6 +33,13 @@ with sync_playwright() as p:
           },
           updateSettings(clear){if(!clear)localStorage.removeItem('native')}
         };
+        if(localStorage.getItem('trial'))window.Lumi.trial=()=>{
+            const native=JSON.parse(Lumi.readSettings());
+            Object.assign(native,{theme:3,autoResume:true,autoNext:false,hideDelay:10,
+                defaultSpeed:1.75,seekSeconds:30,holdAction:'seek'});
+            localStorage.setItem('native',JSON.stringify(native));
+            trialChanged();
+        };
     """)
     page.goto(f"http://127.0.0.1:{server.server_port}/")
     loc = page.locator
@@ -154,6 +161,26 @@ with sync_playwright() as p:
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         back()
         back()
+    # The old and browser-only screens must still work without the trial bridge.
+    expect(loc("#trialScreens")).to_have_count(0)
+    page.evaluate("localStorage.setItem('trial','true')")
+    page.reload()
+    click("settings")
+    loc("#trialScreens").click()
+    expect(loc("html")).to_have_class("dark oled")
+    click("catalog")
+    expect(loc("#autoResume")).to_be_checked()
+    expect(loc("#autoNext")).not_to_be_checked()
+    loc("#backgroundAudio").check()
+    back()
+    click("gestures")
+    expect(loc("#seekSeconds")).to_have_value("30")
+    expect(loc("#defaultSpeed")).to_have_value("1.75")
+    expect(loc("#holdAction")).to_have_value("seek")
+    back()
+    click("general")
+    expect(loc("#currentDelay")).to_have_text("10초")
+    assert page.evaluate("JSON.parse(Lumi.readSettings()).autoResume && !JSON.parse(Lumi.readSettings()).autoNext")
     assert not errors, errors
     browser.close()
 server.shutdown()

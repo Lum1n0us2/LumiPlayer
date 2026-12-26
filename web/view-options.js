@@ -132,14 +132,6 @@ function browse(items) {
   }
   return {files,groups:[...groups.values()].sort((a,b)=>Number(pinned.has(b.path))-Number(pinned.has(a.path)) || compare(a,b))};
 }
-function folderCard(group) {
-  const detail=[`동영상 ${group.count}개`,display.size?size(group.size):'',prefs.flat?group.path:''];
-  const label=[group.name,pinned.has(group.path)?'상단 고정됨':'',...detail].filter(Boolean).join(', ');
-  return `<button class="entry folder" data-action="folder" data-folder="${escapeHtml(group.path)}" aria-label="${escapeHtml(label)}">
-    ${display.thumb?`<div class="thumb">${icon('Folder',36)}<img loading="lazy" alt="" src="${escapeHtml(group.cover)}"></div>`:''}
-    <div class="details"><strong>${pinned.has(group.path)?`<span title="상단 고정됨">${icon('Pin',18,true)}</span>`:icon('Folder',18,true)}${escapeHtml(group.name)}</strong>
-    <small>${detail.filter(Boolean).map(escapeHtml).join('<em>·</em>')}</small></div></button>`;
-}
 function metadata(v) {
   const overlay=display.thumb && display.overlay;
   const status=['','미재생','시청 중','완료'][v.status];

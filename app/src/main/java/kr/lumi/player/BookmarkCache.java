@@ -26,7 +26,7 @@ final class BookmarkCache {
     private static synchronized ThumbnailCache cache(Context context) {
         if(store==null) {
             ThumbnailCache created=new ThumbnailCache(new File(context.getCacheDir(),"bookmarks"),1L<<20,12L<<20);
-            created.retain(Bookmarks.previews(context.getSharedPreferences("basicLibrary",0)));
+            created.retain(Bookmarks.previews(Records.open(context)));
             store=created;
         }
         return store;
@@ -45,7 +45,7 @@ final class BookmarkCache {
     }
     static void trim(Context context) {
         ThumbnailCache disk=cache(context);
-        refresh(disk,context.getSharedPreferences("basicLibrary",0));
+        refresh(disk,Records.open(context));
         disk.trimMemory();
     }
     static void changed(SharedPreferences prefs) {
@@ -58,7 +58,7 @@ final class BookmarkCache {
         int epoch=generation.get();
         IO.execute(()->{
             ThumbnailCache disk=cache(app);
-            refresh(disk,app.getSharedPreferences("basicLibrary",0));
+            refresh(disk,Records.open(app));
             disk.get(token,false,()->{
                 if(generation.get()!=epoch || frame.isRecycled())return null;
                 ByteArrayOutputStream jpeg=new ByteArrayOutputStream();

@@ -95,7 +95,7 @@ final class BasicLibrary extends LinearLayout {
         this.library=library;
         this.files=files;
         this.setRates=setRates;
-        options=owner.getSharedPreferences("basicLibrary",0);
+        options=Records.open(owner);
         sort=options.getInt("sort",0);
         ascending=options.getBoolean("ascending",false);
         collator.setNumericCollation(true);
@@ -471,6 +471,9 @@ final class BasicLibrary extends LinearLayout {
         if(on)settingsPage(ROOT);
     }
 
+    void trialChanged() {applyTheme();}
+    void leaveTrialSettings() {showSettings(false);}
+
     private void settingsPage(int level) {
         page=level;
         cacheLabel=null;
@@ -486,6 +489,7 @@ final class BasicLibrary extends LinearLayout {
             addSetting(PAGES[CATALOG],null,"›",()->settingsPage(CATALOG));
             addSetting(PAGES[CONTROLS],null,"›",()->settingsPage(CONTROLS));
             addSetting("개인정보 보호와 백업","앱 잠금과 기록 보관 기간을 관리합니다.","›",owner::basicPrivacy);
+            addSetting("새 화면 체험","설정과 동영상 목록을 새 화면에서 열어 봅니다.","›",()->TrialScreens.open(owner));
         } else if(level==GENERAL) {
             addSetting("테마",null,THEMES[options.getInt("theme",0)]+"  ›",this::chooseTheme);
             int delay=hideDelay(options);
@@ -499,7 +503,7 @@ final class BasicLibrary extends LinearLayout {
             owner.thumbnailInfo(false);
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 1.1.1 (v22)",null,null);
+            addSetting("버전 기록","LumiPlayer 1.2.0 (v23)",null,null);
         } else if(level==CONTROLS) {
             controlSettings();
         } else {

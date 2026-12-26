@@ -78,7 +78,7 @@ final class VideoLibrary {
 
     VideoLibrary(Context context) {
         this.context = context;
-        prefs=context.getSharedPreferences("basicLibrary",0);
+        prefs=Records.open(context);
         resolver = context.getContentResolver();
         details=new VideoDetails(context.getCacheDir());
         cache=new ThumbnailCache(new File(context.getCacheDir(),"thumbs-v1"));
@@ -401,6 +401,7 @@ final class VideoLibrary {
         grants.clear();
         grants.putAll(nextGrants);
         sources=next;
+        Records.scanned(prefs,next);
         metadata=byId;
         lastRows=rows;
         lastHidden=filter.showHidden;

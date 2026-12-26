@@ -77,6 +77,9 @@ abstract class PlayerSheet {
         if(picker!=null)picker.dismiss();
         dialog.dismiss();
     }
+    // Keep the existing menu and its scroll position while comparing controls.
+    void hideForTrial() {dialog.hide();}
+    void restoreAfterTrial() {dialog.show();}
     int dp(int n) {return Math.round(n*owner.getResources().getDisplayMetrics().density);}
     LinearLayout column() {
         LinearLayout result=new LinearLayout(owner);

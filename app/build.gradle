@@ -1,8 +1,15 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
 
 android {
     namespace 'kr.lumi.player'
     compileSdk 35
+    testOptions { unitTests.includeAndroidResources = true }
+    buildFeatures { compose true }
+    kotlinOptions { jvmTarget = '17' }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -11,14 +18,25 @@ android {
         applicationId 'kr.lumi.player'
         minSdk 26
         targetSdk 35
-        versionCode 22
-        versionName "1.1.1"
+        versionCode 23
+        versionName "1.2.0"
+        javaCompileOptions {
+            annotationProcessorOptions {
+                arguments += ["room.schemaLocation": "$projectDir/schemas".toString()]
+            }
+        }
     }
     sourceSets.main.assets.srcDirs = ['../web']
     androidResources { ignoreAssetsPattern = 'demo:!.git:!.svn:.*:!CVS:!thumbs.db:!picasa.ini:!*~' }
 }
 
 dependencies {
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.robolectric:robolectric:4.14.1"
+    implementation "androidx.room:room-runtime:2.6.1"
+    annotationProcessor "androidx.room:room-compiler:2.6.1"
+    implementation "androidx.activity:activity-compose:1.9.3"
+    implementation "androidx.compose.material:material:1.7.8"
     // Media3 1.10 and newer require compileSdk 36.
     def media3 = "1.9.5"
     compileOnly "androidx.annotation:annotation:1.6.0"

@@ -86,7 +86,32 @@ function historyEntry(v) {
 function resumePosition(v) {
   return v?.status===WATCHING && (!v.duration || v.position<v.duration)?v.position:0;
 }
+// Import after interrupted restore and file moves. Do not acknowledge a failed
+// WebView read as an empty legacy library. Native deltas can also come from backup.
+function loadFavorites() {
+  if(!android?.syncFavorites)return;
+  try {
+    const raw=localStorage.getItem('video-state');
+    if(raw!==null && !record(JSON.parse(raw)))return;
+    const values=Object.create(null);
+    for(const [id,row] of Object.entries(state))if(row.favorite===true && !temporary(id))values[id]=true;
+    const ids=JSON.parse(android.syncFavorites(JSON.stringify({initial:true,values})));
+    if(!Array.isArray(ids))throw Error();
+    const favorites=new Set(ids);
+    let changed=false;
+    for(const id of Object.keys(values))if(!favorites.has(id)){
+      delete state[id].favorite;
+      changed=true;
+    }
+    for(const id of favorites)if(!values[id] && !temporary(id)){
+      (state[id]??={}).favorite=true;
+      changed=true;
+    }
+    if(changed)writeLocal('video-state',state);
+  } catch {toast('즐겨찾기를 동기화하지 못해 기존 목록을 표시합니다.')}
+}
 function loadHistory() {
+  loadFavorites();
   if(!serviceHistory)return;
   const legacy=Object.create(null);
   for(const [id,v] of Object.entries(state)) {
@@ -259,53 +284,81 @@ function forgetRecent(v,index) {
   showRecent(index);
   if(saved)toast('재생 기록을 삭제했습니다.');
 }
-function card(v) {
-  return `<article data-id="${escapeHtml(v.id)}" class="card">
-    <button data-action="play" class="entry">
-      ${display.thumb?`<div class="thumb">${icon('Film',32)}<img alt="" loading="lazy" src="${escapeHtml(v.thumb)}">
-        ${display.length && display.overlay && v.duration?`<time>${time(v.duration)}</time>`:''}
-        ${ratio(v)>0?`<i style="width:${ratio(v)}%"></i>`:''}
-      </div>`:''}
-      <div class="details"><strong>${display.extension?escapeHtml(v.name):title(v)}</strong><small>${metadata(v)}</small></div>
-    </button>
-    ${button('more',escapeHtml(v.name)+' 더보기','EllipsisVertical','more','aria-haspopup="dialog"')}
-  </article>`;
+function mediaKey(i) {
+  return displayedGroups[i]?.path ?? visibleFiles[i-displayedGroups.length].id;
+}
+function bindMedia(i,node) {
+  const group=displayedGroups[i],v=group||visibleFiles[i-displayedGroups.length];
+  if(!node || !!group!==node.classList.contains('folder')) {
+    node=document.createElement(group?'button':'article');
+    node.className=group?'entry folder':'card';
+    if(group)node.dataset.action='folder';
+    else node.innerHTML=`<button data-action="play" class="entry"></button>
+      ${button('more','','EllipsisVertical','more','aria-haspopup="dialog"')}`;
+    const entry=group?node:node.firstElementChild;
+    entry.insertAdjacentHTML('beforeend','<div class="details"><strong></strong><small></small></div>');
+  }
+  const entry=group?node:node.firstElementChild;
+  let thumb=entry.querySelector('.thumb');
+  if(display.thumb) {
+    if(!thumb) {
+      entry.insertAdjacentHTML('afterbegin',`<div class="thumb">${icon(group?'Folder':'Film',group?36:32)}
+        <img alt="" loading="lazy">${group?'':'<time hidden></time><i hidden></i>'}</div>`);
+      thumb=entry.firstElementChild;
+    }
+    const image=thumb.querySelector('img'),src=group?v.cover:v.thumb;
+    if(image.getAttribute('src')!==src) {
+      image.hidden=false;
+      image.src=src;
+    }
+    if(!group) {
+      const label=thumb.querySelector('time'),progress=thumb.querySelector('i'),percent=ratio(v);
+      label.hidden=!(display.length && display.overlay && v.duration);
+      if(!label.hidden)label.textContent=time(v.duration);
+      progress.hidden=percent<=0;
+      if(percent>0)progress.style.width=percent+'%';
+    }
+  } else thumb?.remove();
+  const details=entry.querySelector('.details');
+  if(group) {
+    const pinnedHere=pinned.has(v.path);
+    const fields=[`동영상 ${v.count}개`,display.size?size(v.size):'',prefs.flat?v.path:''].filter(Boolean);
+    node.dataset.folder=v.path;
+    node.setAttribute('aria-label',[v.name,pinnedHere?'상단 고정됨':'',...fields].filter(Boolean).join(', '));
+    details.firstElementChild.innerHTML=(pinnedHere?`<span title="상단 고정됨">${icon('Pin',18,true)}</span>`:
+      icon('Folder',18,true))+escapeHtml(v.name);
+    details.lastElementChild.innerHTML=fields.map(escapeHtml).join('<em>·</em>');
+  } else {
+    node.dataset.id=v.id;
+    const more=node.lastElementChild;
+    more.setAttribute('aria-label',more.title=v.name+' 더보기');
+    details.firstElementChild.innerHTML=display.extension?escapeHtml(v.name):title(v);
+    details.lastElementChild.innerHTML=metadata(v);
+  }
+  syncEntrySelection(entry);
+  return node;
 }
 function empty(symbol,message,action='',label='') {
   return `<div class="empty">${icon(symbol,46)}<h3>${message}</h3>${action?`<button class="primary" data-action="${action}">${label}</button>`:''}</div>`;
 }
 const pageSize=72;
-let displayedGroups=[],resultVideos=[],drawn=0,viewKey='',searchTimer;
-const moreItems=$('#moreItems');
-const moreObserver=new IntersectionObserver(entries=>{
-  if(entries.some(entry=>entry.isIntersecting) && !moreItems.hidden && !current)loadMore();
-},{rootMargin:'480px'});
-function cardAt(i) {
-  return i<displayedGroups.length?folderCard(displayedGroups[i]):card(visibleFiles[i-displayedGroups.length]);
-}
-function updateMore() {
-  moreObserver.disconnect();
-  moreItems.hidden=drawn>=displayedGroups.length+visibleFiles.length;
-  if(!moreItems.hidden)moreObserver.observe(moreItems);
-}
-function loadMore() {
-  const end=Math.min(drawn+pageSize,displayedGroups.length+visibleFiles.length);
-  const fragment=document.createDocumentFragment();
-  while(drawn<end)fragment.append(makeCard(cardAt(drawn++)));
-  $('#items').append(fragment);
-  if(selected.size)syncSelection();
-  updateMore();
-}
+let displayedGroups=[],resultVideos=[],searchTimer;
+const mediaRows=new WindowedList($('#items'),window,mediaKey,bindMedia);
 // Each parent keeps its own anchor even when a child uses a different sort order.
 const folderViews=new Map();
 let pendingView;
 const orderedKeys=()=>displayedGroups.map(g=>g.path).concat(visibleFiles.map(v=>v.id));
+function folderAnchor() {
+  if(!scrollY)return {first:-1};
+  const node=[...$('#items').children].find(el=>el.itemKey!==undefined && el.getBoundingClientRect().bottom>0);
+  return node?{keys:orderedKeys(),first:node.itemIndex,offset:node.getBoundingClientRect().top}:{first:-1};
+}
 function rememberFolder() {
-  if(!scrollY){folderViews.set(folder,{first:-1});return}
-  const nodes=$('#items').querySelectorAll('[data-folder],[data-id]');
-  const first=[...nodes].findIndex(el=>el.getBoundingClientRect().bottom>0);
-  if(first<0)return;
-  folderViews.set(folder,{keys:orderedKeys(),first,offset:nodes[first].getBoundingClientRect().top});
+  folderViews.set(folder,folderAnchor());
+}
+function rememberBeforeRescan() {
+  if(!scrollY || current || pendingView || $('#library').hidden)return;
+  pendingView=folderAnchor();
 }
 function upFolder() {
   setFolder(prefs.flat?null:parentPath(folder));
@@ -316,7 +369,7 @@ function restoreFolder() {
   if(!pendingView || current || $('#library').hidden)return;
   const {keys,first,offset}=pendingView;
   pendingView=null;
-  if(first<0 || !drawn)return window.scrollTo(0,0);
+  if(first<0 || !mediaRows.size)return window.scrollTo(0,0);
   const positions=new Map(orderedKeys().map((key,i)=>[key,i]));
   let target=positions.get(keys[first]);
   if(target===undefined && keys.length===1) {
@@ -333,55 +386,19 @@ function restoreFolder() {
   for(let d=1;target===undefined && d<keys.length;d++)
     target=positions.get(keys[first+d]) ?? positions.get(keys[first-d]);
   target??=Math.min(first,positions.size-1);
-  while(drawn<Math.min(target+pageSize,positions.size))loadMore();
-  const node=$('#items').querySelectorAll('[data-folder],[data-id]')[target];
+  const node=mediaRows.item(target);
   const bounds=node.getBoundingClientRect();
   window.scrollBy(0,bounds.top-Math.max(1-bounds.height,Math.min(offset,innerHeight-48)));
-}
-function makeCard(html) {
-  const template=document.createElement('template');
-  template.innerHTML=html;
-  const node=template.content.firstElementChild;
-  node.sourceHTML=html;
-  return node;
-}
-// Retain unchanged cards, including their decoded images and focus, across incremental updates.
-function renderPage(box,groups,files,query) {
-  const key=JSON.stringify([tab,folder,query,sort,ascending,prefs.flat,list,display]);
-  const count=Math.min(key===viewKey?Math.max(drawn,pageSize):pageSize,groups.length+files.length);
-  displayedGroups=groups;
-  visibleFiles=files;
-  const previous=new Map();
-  for(const el of box.children) {
-    const id=el.dataset.folder||el.dataset.id;
-    if(id && key===viewKey)previous.set(id,el);
-  }
-  if(!previous.size)box.replaceChildren();
-  else box.querySelector('.accessNote')?.remove();
-  let cursor=box.firstElementChild;
-  for(let i=0;i<count;i++) {
-    const group=groups[i], file=files[i-groups.length];
-    const id=group?group.path:file.id;
-    let node=previous.get(id);
-    const html=cardAt(i);
-    if(!node || node.sourceHTML!==html)node=makeCard(html);
-    if(node!==cursor)box.insertBefore(node,cursor);
-    cursor=node.nextElementSibling;
-  }
-  while(cursor) {
-    const next=cursor.nextElementSibling;
-    cursor.remove();
-    cursor=next;
-  }
-  drawn=count;
-  viewKey=key;
-  updateMore();
 }
 const normalized=name=>name.normalize('NFC').toLowerCase();
 const searchNames=new WeakMap();
 function matchName(v,query) {
-  if(!searchNames.has(v))searchNames.set(v,normalized(v.name+'\n'+v.path));
-  return searchNames.get(v).includes(query);
+  let name=searchNames.get(v);
+  if(name===undefined) {
+    name=normalized(v.path?v.name+'\n'+v.path:v.name);
+    searchNames.set(v,name);
+  }
+  return name.includes(query);
 }
 let previousQuery='';
 function render(refine=false) {
@@ -390,6 +407,7 @@ function render(refine=false) {
     `<button data-action="playlists" aria-haspopup="dialog">${icon('Playlist',20)}재생목록</button>`;
   renderHero();
   const query=normalized($('#search').value.trim());
+  if(query!==previousQuery && !pendingView && !current)window.scrollTo(0,0);
   const narrow=refine && previousQuery && query.startsWith(previousQuery);
   const items=narrow?visibleFiles.filter(v=>listed(v) && matchName(v,query)):
     videos.filter(v=>listed(v) && (!folder || (prefs.flat?v.path===folder:v.path.startsWith(folder)))
@@ -412,7 +430,17 @@ function render(refine=false) {
   applyDensity(box);
   $('[data-action=grid]').setAttribute('aria-pressed',!list);
   $('[data-action=list]').setAttribute('aria-pressed',list);
-  renderPage(box,groups,files,query);
+  if(box.previousElementSibling?.matches('.accessNote'))box.previousElementSibling.remove();
+  if(tab!==2 && !query && (permission==='limited' || (permission==='denied' && items.length))) {
+    const label=permission==='limited'?'선택한 동영상만 표시 중':'전체 동영상 접근이 꺼져 있습니다';
+    box.insertAdjacentHTML('beforebegin',`<div class="accessNote">${label}<button data-action="grant">권한 변경</button></div>`);
+  }
+  displayedGroups=groups;
+  visibleFiles=files;
+  const columns=list?1:Number(box.style.getPropertyValue('--columns'))||1;
+  const gap=list?0:parseFloat(getComputedStyle(box).rowGap)||0;
+  const typical=list?96:display.thumb?box.clientWidth/columns*.56+75+gap:84+gap;
+  mediaRows.update(groups.length+files.length,columns,gap,typical);
   if(!items.length) {
     if(permission==='loading') box.innerHTML='<div class="loading"></div>'.repeat(4);
     else if(query) box.innerHTML=empty('Search','검색 결과가 없습니다','close-search','검색 닫기');
@@ -420,10 +448,6 @@ function render(refine=false) {
     else if(permission==='denied') box.innerHTML=empty('FileVideo','동영상을 보려면 접근을 허용해 주세요','grant','동영상 접근 허용');
     else if(permission==='error') box.innerHTML=empty('RefreshCw','동영상을 불러올 수 없습니다','refresh','다시 시도');
     else box.innerHTML=android?empty('FolderOpen','동영상이 없습니다','refresh','새로고침'):empty('FolderOpen','동영상이 없습니다','open','파일 열기');
-  }
-  if(tab!==2 && !query && (permission==='limited' || (permission==='denied' && items.length))) {
-    const label=permission==='limited'?'선택한 동영상만 표시 중':'전체 동영상 접근이 꺼져 있습니다';
-    box.insertAdjacentHTML('afterbegin',`<div class="accessNote">${label}<button data-action="grant">권한 변경</button></div>`);
   }
   syncSelection();
   restoreFolder();
@@ -444,7 +468,12 @@ function indexVideo(v) {
   searchNames.delete(v);
   const saved=state[v.id];
   if(saved?.favorite!==undefined)v.favorite=!!saved.favorite;
-  Object.assign(v,serviceHistory?.get(v.id) || historyEntry(saved || v));
+  const playback=serviceHistory?.get(v.id);
+  if(!playback && !saved && !v.position && !v.seen && !v.status) {
+    // The common case on a fresh scan does not need a temporary history object.
+    v.position=v.seen=0;
+    v.status=UNPLAYED;
+  } else Object.assign(v,playback || historyEntry(saved || v));
   if(privacySettings.historyDays && v.seen && v.seen<=Date.now()-privacySettings.historyDays*86400000)
     Object.assign(v,historyEntry({}));
   // Metadata can arrive after playback starts, before the next progress save.
@@ -458,6 +487,7 @@ function indexVideo(v) {
   return v;
 }
 function libraryLoaded(data,access) {
+  rememberBeforeRescan();
   permission=access;
   videoIndex.clear();
   videos=data.map(indexVideo);
@@ -466,6 +496,7 @@ function libraryLoaded(data,access) {
   if(!privateMode)render();
 }
 function libraryDelta(updates,removed,access) {
+  rememberBeforeRescan();
   permission=access;
   for(const id of removed)videoIndex.delete(id);
   for(const v of updates)indexVideo(v);
@@ -506,6 +537,12 @@ function showFileInfo(f) {
 }
 function toggleFavorite(v) {
   if(temporary(v.id))return;
+  if(android?.syncFavorites) {
+    try {
+      const result=android.syncFavorites(JSON.stringify({values:{[v.id]:!v.favorite}}));
+      if(!result)throw Error();
+    } catch {return toast('즐겨찾기를 저장하지 못했습니다. 저장 공간을 확인해 주세요.')}
+  }
   v.favorite=!v.favorite; save(v); render();
   toast(v.favorite?'즐겨찾기에 추가했습니다':'즐겨찾기에서 삭제했습니다');
 }
@@ -536,7 +573,7 @@ $('#search').oninput=()=>{
   if(selected.size)selectEntry(null);
   clearTimeout(searchTimer);
   if(videos.length<=300)return render();
-  searchTimer=setTimeout(()=>render(true),110);
+  searchTimer=setTimeout(()=>render(true),70);
 };
 document.addEventListener('error',e=>{if(e.target.tagName==='IMG')e.target.hidden=true},true);
 document.addEventListener('click',e=>{
@@ -544,7 +581,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-action]');
   if(!b)return;
   const a=b.dataset.action, i=Number(b.dataset.i),v=byId(b.closest('[data-id]')?.dataset.id);
-  if(selected.size && !b.closest('#selectionBar,#panel') && !['more-items','more-folders'].includes(a)) {
+  if(selected.size && !b.closest('#selectionBar,#panel')) {
     if(b.matches('.entry')) return selectEntry(b);
     selectEntry(null);
   }
@@ -554,8 +591,6 @@ document.addEventListener('click',e=>{
     case 'tab': return navigate(i);
     case 'clear-cache': return confirmCache();
     case 'empty-cache': return android?.thumbnails(true);
-    case 'more-folders': drawBranches();syncSelection();return;
-    case 'more-items': return loadMore();
     case 'sibling': setFolder(b.dataset.path);render();window.scrollTo(0,0);return;
     case 'folder': rememberFolder(); setFolder(b.dataset.folder); render(); window.scrollTo(0,0); return;
     case 'back': return back();

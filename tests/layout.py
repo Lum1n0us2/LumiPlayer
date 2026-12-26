@@ -43,7 +43,7 @@ with sync_playwright() as p:
     tap('[data-folder="여행/"]')
     tap('[data-folder="여행/해변/"]')
     tap('[data-action=list]')
-    run("loadMore();document.querySelector('[data-id=v85]').scrollIntoView();scrollBy(0,7)")
+    run("mediaRows.item(85).scrollIntoView();scrollBy(0,7)")
     before = loc('[data-id=v85]').bounding_box()['y']
     tap('[data-id=v86] .entry')
     for width, height, left, right in [(834,820,404,430),(1280,720,0,0),(480,650,0,0),
@@ -69,7 +69,7 @@ with sync_playwright() as p:
     assert run("folder==='카메라/'")
     tap('#folderPane [data-action=home]')
     expect(loc('#folderPane .branch')).to_have_count(2)
-    expect(loc('#items .card')).to_have_count(72)
+    assert run('visibleFiles.length===160') and 0 < loc('#items .card').count() < 72
     loc('#folderPane .branch').first.dispatch_event('contextmenu')
     tap('[data-action=select-all]')
     assert run('selection().foldersOnly && selection().files.length===160')

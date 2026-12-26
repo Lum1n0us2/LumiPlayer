@@ -18,6 +18,7 @@ final class VideoState {
     static synchronized void move(SharedPreferences prefs,String from,String to) {
         if(from.equals(to))return;
         SharedPreferences.Editor edit=prefs.edit();
+        RecordImage.move(prefs,edit,from,to);
         SavedPlaylists.rekey(prefs,edit,from,to);
         boolean previews=prefs.contains(Bookmarks.DETAILS+from);
         Bookmarks.move(prefs,edit,from,to);

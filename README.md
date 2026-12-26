@@ -2,7 +2,15 @@
 
 기기에 저장된 동영상을 찾아 재생하는 안드로이드 앱입니다. Android 8.0(API 26) 이상과 최신 Android System WebView를 권장합니다.
 
-[1.1.1 정식 APK 다운로드](https://github.com/Lum1n0us2/LumiPlayer/releases/download/v1.1.1/LumiPlayer-v1.1.1.apk) · [버전별 변경 사항](https://github.com/Lum1n0us2/LumiPlayer/releases)
+[1.2.0 정식 APK 다운로드](https://github.com/Lum1n0us2/LumiPlayer/releases/download/v1.2.0/LumiPlayer-v1.2.0.apk) · [버전별 변경 사항](https://github.com/Lum1n0us2/LumiPlayer/releases)
+
+## 1.2.0으로 업데이트하기
+
+1.x 앱 위에 APK를 설치하면 이전 재생 위치, 시청 상태, 즐겨찾기, 북마크와 재생목록을 가져옵니다. WebView 전용 즐겨찾기는 기존 WebView가 열릴 때 동기화합니다. 앱 삭제나 데이터 초기화는 피하고, 필요한 기록은 **설정 → 개인정보 보호와 백업**에서 내보내세요.
+
+- **설정 → 새 화면 체험**에서 설정과 동영상 목록을 오갑니다. 새 목록은 최신순으로 표시하며 파일명·폴더명 검색, 즐겨찾기 필터와 이어보기를 지원합니다.
+- **재생 옵션 → 새 조작 화면 체험**에서 재생, 탐색, 프레임 이동, 북마크 추가·편집을 사용할 수 있습니다.
+- **기존 화면** 또는 뒤로 가기로 돌아가도 저장한 내용은 유지됩니다. 폴더 관리나 자세한 재생 옵션은 기존 화면을 이용하세요. 새 화면은 직접 열었을 때만 표시됩니다.
 
 ## 사용법
 
@@ -72,7 +80,7 @@
 - Android 10 이하 또는 일부 영상만 허용한 경우에는 접근 가능한 목록을 다시 조회합니다.
 - 폴더 안에서 **보기 및 정렬 → 적용**을 누르면 해당 경로의 정렬 기준과 방향을 기억합니다. 따로 설정하지 않은 폴더는 첫 화면의 정렬을 따릅니다. 앱에서 폴더 이름을 바꾸면 하위 폴더의 정렬도 유지합니다. **설정 초기화**로 폴더별 정렬을 지울 수 있습니다.
 - **설정 → 일반 → 썸네일 캐시**에서 사용량을 확인하고 **비우기**를 누르면 원본과 재생 기록은 유지되고 썸네일은 필요할 때 다시 생성됩니다. 앱이 보관하는 썸네일의 한도는 메모리 8 MiB, 저장 공간 96 MiB 또는 4,096개입니다.
-- 검색은 대소문자를 구분하지 않습니다. WebView 목록은 검색어를 더 입력하면 이전 검색 결과에서 다시 찾고, 항목은 스크롤에 맞춰 72개씩 표시합니다. 아직 화면에 표시되지 않은 영상도 재생 순서에 포함됩니다.
+- 검색은 대소문자를 구분하지 않습니다. WebView 목록은 검색어를 더 입력하면 이전 검색 결과에서 다시 찾고, 보이는 영역 앞뒤로 약 한 화면 분량을 더 그립니다. 멀어진 항목의 버튼과 썸네일은 재사용합니다. 아직 화면에 표시되지 않은 영상도 재생 순서에 포함됩니다.
 - 프레임률 정렬이나 표시를 선택하면 해당 범위의 영상에서 프레임률을 읽고 다시 사용합니다. 처음에는 시간이 걸릴 수 있습니다. 값이 없는 영상은 정렬 방향에 관계없이 끝에 표시합니다.
 
 Android System WebView가 없거나 105 미만인 경우 또는 렌더링 프로세스 종료 시에는 폴더 탐색, 파일 관리, 정렬, 설정과 재생을 지원하는 기본 목록으로 전환합니다.
@@ -116,16 +124,23 @@ Android System WebView가 없거나 105 미만인 경우 또는 렌더링 프로
 
 ## 구조와 권한
 
-Java로 구현한 앱이 MediaStore와 시스템 문서 선택기를 통해 동영상에 접근합니다. AndroidX Media3 ExoPlayer가 재생을 맡고 SurfaceView가 영상, SubtitleView가 자막을 표시합니다. Media3가 네트워크 상태 확인 권한(ACCESS_NETWORK_STATE)을 포함합니다. 코덱 지원 범위는 기기에 따라 달라집니다. 음성 재생 중 MediaSession을 사용합니다. 백그라운드 오디오를 켜면 미디어 재생용 포그라운드 서비스를 사용합니다. 화면을 꺼도 재생을 유지하기 위해 FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, WAKE_LOCK 권한을 선언합니다. AndroidX WindowManager로 접힘 위치를 읽어 조작 버튼을 배치합니다. 앱의 로컬 HTML, CSS, JavaScript 화면은 WebView에서 실행됩니다. WebView 105 미만이거나 렌더러가 종료되면 기본 Android 화면을 사용하며, 격자 및 재생 버튼 맞춤과 배너, 두 화면 탐색은 WebView에서 제공됩니다. 외부 페이지 이동을 차단하고 인터넷 권한을 요청하지 않습니다. 즐겨찾기와 재생 위치는 앱 내부에 저장합니다.
+앱이 MediaStore와 시스템 문서 선택기를 통해 동영상에 접근합니다. AndroidX Media3 ExoPlayer가 재생을 맡고 SurfaceView가 영상, SubtitleView가 자막을 표시합니다. Media3가 네트워크 상태 확인 권한(ACCESS_NETWORK_STATE)을 포함합니다. 코덱 지원 범위는 기기에 따라 달라집니다. 음성 재생 중 MediaSession을 사용합니다. 백그라운드 오디오를 켜면 미디어 재생용 포그라운드 서비스를 사용합니다. 화면을 꺼도 재생을 유지하기 위해 FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, WAKE_LOCK 권한을 선언합니다. AndroidX WindowManager로 접힘 위치를 읽어 조작 버튼을 배치합니다. 앱의 로컬 HTML, CSS, JavaScript 화면은 WebView에서 실행됩니다. WebView 105 미만이거나 렌더러가 종료되면 기본 Android 화면을 사용하며, 격자 및 재생 버튼 맞춤과 배너, 두 화면 탐색은 WebView에서 제공됩니다. 외부 페이지 이동을 차단하고 인터넷 권한을 요청하지 않습니다. 즐겨찾기와 재생 위치는 앱 내부에 저장합니다.
 
 Android 12L 이하는 READ_EXTERNAL_STORAGE, Android 13 이상은 READ_MEDIA_VIDEO를 사용합니다. Android 14 이상에서는 READ_MEDIA_VISUAL_USER_SELECTED도 요청합니다. Android 9 이하에서 파일을 변경하거나 장면을 저장할 때 WRITE_EXTERNAL_STORAGE 권한을 추가로 요청합니다. Android 10 이상에서는 시스템 승인 절차를 따릅니다. 폴더 이름을 바꾸려면 작업할 폴더를 확인합니다. 직접 연 영상은 개별 파일의 읽기 권한을 저장합니다. 이동·복사한 영상을 다시 열기 위해 대상 폴더의 읽기 권한을 보관하며 목록에는 작업한 영상만 별도로 등록합니다. 해당 권한을 저장할 수 없으면 원본을 유지합니다.
+
+### 기록 저장과 복구
+
+- `MainActivity`는 생명주기와 창, 웹 연결을 관리합니다. `MediaAccess`가 권한, `LibraryController`가 목록, `FileCoordinator`가 파일 처리, `PlaybackScreen`이 재생 화면을 담당합니다. 재생 시각과 완료 상태는 `PlaybackService`에서 기록합니다.
+- `Records`가 기존 Android 화면, WebView 연결과 Kotlin Compose 화면에 같은 기록을 제공합니다. `LumiDatabase`의 영상별 내부 ID는 저장 위치와 분리합니다. 사용자가 앱에서 파일을 옮기면 내부 ID는 유지합니다. 기록이 있는 영상의 URI는 현재 허용된 목록에서만 연결하고, 저장된 URI로 영상 접근 권한을 대신하지 않습니다.
+- 기존 저장소에 먼저 반영한 후 백그라운드에서 Room 트랜잭션을 실행합니다. 영상별 기록과 연결, 북마크 시간·메모, 재생목록 항목과 순서를 다시 읽어 검증한 뒤 화면에서 사용합니다. 재생 중에는 해당 영상의 시각·상태·재생 날짜만 갱신합니다. 설정과 자막 연결은 기존 Android 설정 저장소를 사용합니다.
+- 검증 실패 시 트랜잭션을 취소하고 기존 저장소에서 새 기록까지 읽습니다. 공간을 확보하고 앱을 완전히 종료했다가 다시 열면 자동으로 재시도합니다. 영상 파일은 이관 과정에서 변경하지 않습니다. 재생 기록 삭제와 보관 기한은 두 저장소에 같이 반영됩니다.
 
 ## 개발
 
 JDK 21, Android SDK 플랫폼 35와 Build Tools 35.0.0을 설치하고 ANDROID_HOME을 지정합니다. Android Studio에서 이 폴더를 열거나 아래 명령을 실행하세요.
 
 ```sh
-./gradlew lintDebug assembleDebug
+./gradlew testDebugUnitTest lintDebug assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -162,6 +177,13 @@ done
 - `python3 tests/privacy.py`는 비공개 재생, 숨김 처리, 보관 기한과 복원 중 저장 오류를 확인합니다. `LockSessionChecks`는 잠금 시점과 복귀를, `BackupChecks --json`은 내보내기 범위 조합과 중복·손상 처리를 검사합니다. `PrivacyDevice`는 Android에서 격리된 설정과 모의 재생기를 사용해 잠금 중 재생 차단, 알림 제목, 기록과 복원을 검사합니다.
 
 - `python3 tests/scene.py`는 번호가 있는 24·30·60fps와 가변 프레임률 영상으로 브라우저 프레임 이동, 정밀 탐색, 이미지 저장과 제한 조건을 검사합니다. `SceneChecks`는 화면 좌표, 정밀 탐색, 쓰기 실패 시 정리를 검증합니다. `FrameChecks`는 프레임 표시 순서를, `BookmarkChecks --json`은 이전 북마크와 백업 호환, 캐시 비우기, 구간 경계를 확인합니다. Android의 `FrameDevice`는 MP4와 시간순으로 정렬된 프레임 시각(마이크로초 단위로 한 줄에 하나)을 쌍으로 받습니다.
+
+### 1.2.0 이관과 성능 검사
+
+- `./gradlew testDebugUnitTest`는 Robolectric과 SQLite를 사용합니다. `RecordsTest`는 API 26·29·33·34·35에서 두 이관 경로를 비교합니다. 검증 오류, 공간 부족, 대기 중 종료와 재시도, 파일 이동을 검사합니다. `HostTest`와 `TrialTest`는 권한, 화면 재생성, Compose 설정과 북마크 편집 후 기존 화면 복귀를 확인합니다.
+- `python3 tests/virtualization.py`는 스크롤 시 항목 재사용, 긴 제목, 전체 선택, 범위 변경과 위치 복원을 확인합니다.
+- Linux에서 `git archive v1.1.1 web | tar -x -C "$baseline"`으로 준비한 빈 비교 디렉터리를 사용해 `python3 tests/library_benchmark.py "$baseline/web"`을 실행합니다. 각 버전의 Chromium 화면에 가상 영상 2만 개를 전달합니다. 첫 목록 표시, 검색 결과와 긴 스크롤 중 렌더러의 최대 메모리를 각 5회 측정하고 중앙값이 10% 넘게 나빠지는지 검사합니다. 기기 부팅, 앱 시작 및 MediaStore 조회 시간은 제외합니다.
+- `tests/DeltaBenchmark.java`는 위의 Java 검사와 같은 클래스 경로로 컴파일하고 실행합니다. `MediaIndex.Delta`에 5만 개의 변경 번호를 입력하는 데 사용한 스레드 CPU 시간을 100회씩 5번 측정합니다. 변경 1건, 추가 1건과 삭제 1건을 확인합니다.
 
 ## 릴리즈
 

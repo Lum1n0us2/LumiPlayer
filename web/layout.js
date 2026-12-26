@@ -1,7 +1,7 @@
 'use strict';
 
 const pane=$('#folderPane'), rootElement=document.documentElement;
-let paneGroups=[], paneLimit=0, panePath, paneKey, lastAnchor;
+let paneGroups=[],siblings=[],branchRows,siblingRows,panePath,lastAnchor;
 let creaseStart=0, creaseEnd=0;
 const bookMode=()=>creaseStart>=280 && innerWidth-creaseEnd>=280;
 const wideLibrary=()=>bookMode() || (innerWidth>=760 && innerHeight>=480);
@@ -28,17 +28,33 @@ function updateSafeArea() {
   size('--crease-end',end);
 }
 
-function drawBranches() {
-  const part=paneGroups.slice(paneLimit,paneLimit+pageSize);
-  paneLimit+=part.length;
-  pane.querySelector('[data-action=more-folders]')?.remove();
-  const html=part.map(g=>`<button class="entry branch" data-action="folder" data-folder="${escapeHtml(g.path)}">
-    ${icon(pinned.has(g.path)?'Pin':'Folder',20)}
-    <span>${escapeHtml(prefs.flat?g.path.slice(0,-1):g.name)}</span>
-    <small aria-label="동영상 ${g.count}개">${g.count}</small></button>`).join('');
-  pane.querySelector('.branches').insertAdjacentHTML('beforeend',html+(paneLimit<paneGroups.length?
-    '<button data-action="more-folders">폴더 더 보기</button>':''));
+function bindBranch(i,node,sibling=false) {
+  const path=sibling?siblings[i]:paneGroups[i].path;
+  if(!node) {
+    node=document.createElement('button');
+    node.dataset.action=sibling?'sibling':'folder';
+    if(!sibling)node.className='entry branch';
+    node.innerHTML='<span></span>'+(sibling?'':'<small></small>');
+  }
+  node.querySelector('svg')?.remove();
+  node.insertAdjacentHTML('afterbegin',icon(pinned.has(path)?'Pin':'Folder',20));
+  node.querySelector('span').textContent=prefs.flat?path.slice(0,-1):pathName(path);
+  if(sibling)node.dataset.path=path;
+  else {
+    node.dataset.folder=path;
+    const count=node.querySelector('small');
+    count.textContent=paneGroups[i].count;
+    count.setAttribute('aria-label','동영상 '+count.textContent+'개');
+    syncEntrySelection(node);
+  }
+  return node;
 }
+function scrollPane() {
+  if(pane.hidden || !branchRows)return;
+  branchRows.draw();
+  siblingRows.draw();
+}
+pane.addEventListener('scroll',scrollPane,{passive:true});
 function siblingFolders() {
   if(!folder)return [];
   const parent=parentPath(folder)||'', paths=new Set();
@@ -58,46 +74,26 @@ function arrangeLibrary(items,query) {
   paneGroups=split?result.groups:[];
   if(!split) {
     pane.replaceChildren();
-    paneKey=null;
+    branchRows=siblingRows=null;
+    siblings=[];
     return result;
   }
-  const siblings=siblingFolders();
-  const key=JSON.stringify([folder,prefs.flat,siblings,paneGroups.map(g=>[g.path,g.count,pinned.has(g.path)])]);
-  if(key!==paneKey) {
-    const same=panePath===folder, y=same?pane.scrollTop:0, n=same?paneLimit:0;
+  siblings=siblingFolders();
+  if(!branchRows || panePath!==folder) {
     panePath=folder;
-    paneKey=key;
-    paneLimit=0;
     pane.innerHTML=`<h2>폴더</h2>
       ${folder?`<button data-action="back">${icon('ArrowLeft',19)}상위 폴더</button>`:''}
       <button data-action="home" ${folder?'':'aria-current="page"'}>${icon('SquarePlay',20)}모든 동영상</button>
-      ${folder?`<div class="currentFolder" aria-current="page">${icon('Folder',20)}<span>${escapeHtml(folder.slice(0,-1))}</span></div>`:''}`;
-    pane.insertAdjacentHTML('beforeend','<div class="branches"></div>');
-    if(siblings.length) {
-      const section=document.createElement('div');
-      section.className='siblings';
-      section.setAttribute('role','group');
-      section.setAttribute('aria-label','같은 단계의 폴더');
-      pane.append(section);
-      let from=0;
-      function showNext() {
-        const paths=siblings.slice(from,from+pageSize);
-        from+=paths.length;
-        section.insertAdjacentHTML('beforeend',paths.map(path=>
-          `<button data-action="sibling" data-path="${escapeHtml(path)}">${icon('Folder',20)}
-            <span>${escapeHtml(prefs.flat?path.slice(0,-1):pathName(path))}</span></button>`).join(''));
-        if(from<siblings.length) {
-          const more=document.createElement('button');
-          more.textContent='폴더 더 보기';
-          more.onclick=()=>{more.remove();showNext()};
-          section.append(more);
-        }
-      }
-      showNext();
-    }
-    do {drawBranches()} while(paneLimit<n && paneLimit<paneGroups.length);
-    pane.scrollTop=y;
+      ${folder?`<div class="currentFolder" aria-current="page">${icon('Folder',20)}<span>${escapeHtml(folder.slice(0,-1))}</span></div>`:''}
+      <div class="branches"></div><div class="siblings" role="group" aria-label="같은 단계의 폴더"></div>`;
+    pane.scrollTop=0;
+    branchRows=new WindowedList(pane.querySelector('.branches'),pane,i=>paneGroups[i].path,bindBranch);
+    siblingRows=new WindowedList(pane.querySelector('.siblings'),pane,i=>siblings[i],(i,node)=>bindBranch(i,node,true));
   }
+  siblingRows.box.hidden=!siblings.length;
+  branchRows.update(paneGroups.length,1,0,52);
+  siblingRows.update(siblings.length,1,0,52);
+  scrollPane();
   // Do not reorder the underlying collection used by selection or alter the active queue.
   return {groups:[],files:items.slice()};
 }
@@ -132,7 +128,10 @@ function resizeLibrary() {
 }
 window.addEventListener('scroll',()=>{
   // Resizing can clamp scrollY before the resize event has fired.
-  if(layoutWidth===innerWidth && layoutHeight===innerHeight)noteAnchor();
+  if(!current && !$('#library').hidden && layoutWidth===innerWidth && layoutHeight===innerHeight) {
+    mediaRows.draw();
+    noteAnchor();
+  }
 },{passive:true});
 window.addEventListener('resize',resizeLibrary);
 

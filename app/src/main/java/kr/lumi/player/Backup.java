@@ -121,8 +121,9 @@ final class Backup {
         int version=1;
         for(Map.Entry<String,String> entry:catalog.refs.entrySet()) {
             String id=entry.getKey(),ref=entry.getValue();
-            if((mask&FAVORITES)!=0 && state!=null && state.optJSONObject(id)!=null
-                    && Boolean.TRUE.equals(state.optJSONObject(id).opt("favorite")))favorites.put(ref);
+            if((mask&FAVORITES)!=0 && (options.getBoolean("favorite:"+id,false)
+                    || !options.getBoolean("favoritesImported",false) && state!=null && state.optJSONObject(id)!=null
+                    && Boolean.TRUE.equals(state.optJSONObject(id).opt("favorite"))))favorites.put(ref);
             if((mask&BOOKMARKS)!=0 && options.contains(Bookmarks.TIMES+id)) {
                 JSONArray values=new JSONArray();
                 for(Bookmarks.Mark mark:Bookmarks.read(options,id).entries.values()) {
@@ -211,8 +212,10 @@ final class Backup {
                 if(video==null){plan.unlinked++;continue;}
                 String id=video.getString("id");
                 JSONObject existing=state==null?null:state.optJSONObject(id);
-                if(existing!=null && Boolean.TRUE.equals(existing.opt("favorite")))plan.duplicates++;
+                if(options.getBoolean("favorite:"+id,false) || (!options.getBoolean("favoritesImported",false)
+                        && existing!=null && Boolean.TRUE.equals(existing.opt("favorite"))))plan.duplicates++;
                 else {
+                    plan.stage("favorite:"+id,true);
                     plan.web.getJSONObject("video-state").put(id,new JSONObject().put("favorite",true));
                     plan.added++;
                 }
