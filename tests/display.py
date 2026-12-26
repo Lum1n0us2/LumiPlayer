@@ -198,7 +198,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     page.wait_for_function("index===1 && current.id===playlist[1] && !paused && video.currentTime>0 && video.currentTime<3")
     press("exit")
     press("settings")
-    press("general")
+    press("catalog")
     loc("#autoResume").check()
     loc("#autoNext").uncheck()
     page.evaluate("back();back();playVideo(visibleFiles[0],true,0)")

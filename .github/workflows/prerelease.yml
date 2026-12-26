@@ -55,9 +55,9 @@ jobs:
           aapt dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='kr.lumi.player'" "$RUNNER_TEMP/badging.txt"
           grep -F "versionName='${RELEASE_TAG#v}'" "$RUNNER_TEMP/badging.txt"
-          if [[ "$RELEASE_TAG" == v1.0.0 ]]; then
-            grep -F "versionCode='14'" "$RUNNER_TEMP/badging.txt"
-          fi
+          version_code=$(awk '$1 == "versionCode" {print $2}' app/build.gradle)
+          [[ "$version_code" =~ ^[0-9]+$ ]]
+          grep -F "versionCode='$version_code'" "$RUNNER_TEMP/badging.txt"
           sha256sum "$apk" > "$apk.sha256"
       - name: Upload signed release
         env:

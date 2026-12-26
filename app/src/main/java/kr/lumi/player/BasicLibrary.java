@@ -310,12 +310,9 @@ final class BasicLibrary extends LinearLayout {
         if(on)settingsPage(ROOT);
     }
 
-    void refreshLinks() {
-        if(settings.getVisibility()==VISIBLE && page==CATALOG)settingsPage(CATALOG);
-    }
-
     private void settingsPage(int level) {
         page=level;
+        cacheLabel=null;
         settings.scrollTo(0,0);
         LinearLayout body=settingsBody;
         body.removeAllViews();
@@ -330,19 +327,6 @@ final class BasicLibrary extends LinearLayout {
             addSetting("테마",null,THEMES[options.getInt("theme",0)]+"  ›",this::chooseTheme);
             int delay=hideDelay(options);
             addSetting("조작 버튼 자동 숨김",null,delayLabel(delay)+"  ›",this::chooseDelay);
-            addCheck("자동 이어보기","재생 위치를 묻지 않고 마지막으로 본 곳부터 재생합니다.",
-                    "autoResume",options.getBoolean("autoResume",false));
-            addCheck("다음 영상 자동 재생","영상이 끝나면 목록의 다음 영상을 재생합니다.",
-                    "autoNext",options.getBoolean("autoNext",true));
-            addCheck("백그라운드 오디오 재생","다른 앱을 사용하거나 화면을 꺼도 소리만 계속 재생합니다.",
-                    "backgroundAudio",options.getBoolean("backgroundAudio",false));
-            addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
-            addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 1.0.0 (v14)",null,null);
-        } else {
-            boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
-            addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
-            addCheck("숨겨진 파일 표시","점(.)으로 시작하는 파일과 폴더를 표시합니다.","showHidden",hidden);
             LinearLayout clearCache=addSetting("썸네일 캐시","사용량 확인 중","비우기",()->
                     dialog().setTitle("썸네일 캐시를 비울까요?")
                             .setMessage("동영상과 재생 기록은 유지됩니다. 썸네일은 필요할 때 다시 만듭니다.")
@@ -350,12 +334,19 @@ final class BasicLibrary extends LinearLayout {
                             .setPositiveButton("비우기",(d,i)->owner.thumbnailInfo(true)).show());
             cacheLabel=(TextView)((LinearLayout)clearCache.getChildAt(0)).getChildAt(1);
             owner.thumbnailInfo(false);
-            JSONArray folders=library.linked.links();
-            addSetting("폴더 연결","목록에 없는 영상이나 같은 이름의 자막을 찾을 폴더를 선택하세요.","＋",owner::linkFolder);
-            for(int i=0;i<folders.length();i++) {
-                JSONObject f=folders.optJSONObject(i);
-                addSetting(f.optString("path"),null,"해제",()->owner.unlinkFolder(f.optString("key")));
-            }
+            addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
+            addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
+            addSetting("버전 기록","LumiPlayer 1.0.1 (v15)",null,null);
+        } else {
+            boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
+            addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
+            addCheck("숨겨진 파일 표시","점(.)으로 시작하는 파일과 폴더를 표시합니다.","showHidden",hidden);
+            addCheck("자동 이어보기","재생 위치를 묻지 않고 마지막으로 본 곳부터 재생합니다.",
+                    "autoResume",options.getBoolean("autoResume",false));
+            addCheck("다음 영상 자동 재생","영상이 끝나면 목록의 다음 영상을 재생합니다.",
+                    "autoNext",options.getBoolean("autoNext",true));
+            addCheck("백그라운드 오디오 재생","다른 앱을 사용하거나 화면을 꺼도 소리만 계속 재생합니다.",
+                    "backgroundAudio",options.getBoolean("backgroundAudio",false));
         }
     }
 
@@ -397,8 +388,8 @@ final class BasicLibrary extends LinearLayout {
         row.addView(check);
         check.setOnCheckedChangeListener((button,on)->{
             options.edit().putBoolean(key,on).apply();
-            settingsPage(page);
-            if(page==CATALOG)refresh.run();
+            button.setButtonTintList(android.content.res.ColorStateList.valueOf(on?accent:muted));
+            if(key.equals("showHidden") || key.equals("nomedia"))refresh.run();
         });
     }
 

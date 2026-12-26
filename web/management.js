@@ -14,15 +14,9 @@ function refreshSettings() {
   $('#autoNext').checked=prefs.autoNext!==false;
   $('#nomedia').checked=prefs.nomedia!==false;
   $('#showHidden').checked=!!prefs.showHidden;
-  if(section==='catalog' && android?.thumbnails) {
+  if(section==='general' && android?.thumbnails) {
     $('#thumbCache').hidden=false;
     android.thumbnails(false);
-  }
-  if(section==='catalog' && android?.linkedFolders) {
-    const links=JSON.parse(android.linkedFolders());
-    $('#linkedFolders').hidden=false;
-    $('#linkedPaths').innerHTML=links.map(link=>`<div><span>${escapeHtml(link.path)}</span>
-      <button data-action="unlink-folder" data-key="${escapeHtml(link.key)}" aria-label="${escapeHtml(link.path)} 연결 해제">해제</button></div>`).join('');
   }
 }
 function cacheInfo(bytes,cleared) {

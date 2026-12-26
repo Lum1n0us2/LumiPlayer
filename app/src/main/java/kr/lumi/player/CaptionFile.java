@@ -1,12 +1,9 @@
 package kr.lumi.player;
 
 import android.content.ContentResolver;
-import android.content.UriPermission;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
-import android.provider.DocumentsContract;
-import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 
@@ -62,31 +59,6 @@ final class CaptionFile {
 
     static CaptionFile sibling(ContentResolver resolver,VideoLibrary.Target video) {
         TreeMap<Integer,Match> found=new TreeMap<>();
-        String path=video.path;
-        if(LinkedFolders.AUTHORITY.equals(video.uri.getAuthority())) {
-            String doc=LinkedFolders.path(DocumentsContract.getDocumentId(video.uri));
-            path=doc.substring(0,doc.lastIndexOf('/')+1);
-        } else if(!MediaStore.AUTHORITY.equals(video.uri.getAuthority()))return null;
-        for(UriPermission grant:resolver.getPersistedUriPermissions()) {
-            Uri tree=grant.getUri();
-            if(!grant.isReadPermission() || !LinkedFolders.AUTHORITY.equals(tree.getAuthority())
-                    || !DocumentsContract.isTreeUri(tree))continue;
-            String root=DocumentsContract.getTreeDocumentId(tree);
-            String prefix=LinkedFolders.path(root)+"/";
-            if(!path.startsWith(prefix))continue;
-            String parent=root+path.substring(prefix.length()-1,path.length()-1);
-            Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent);
-            try(Cursor c=resolver.query(children,new String[]{Document.COLUMN_DISPLAY_NAME,Document.COLUMN_DOCUMENT_ID},
-                    null,null,null)) {
-                while(c!=null && c.moveToNext()) {
-                    String name=c.getString(0),doc=c.getString(1);
-                    int rank=CaptionText.priority(video.name,name);
-                    if(rank>=0 && (parent+"/"+name).equals(doc))
-                        found.put(rank,new Match(name,DocumentsContract.buildDocumentUriUsingTree(tree,doc)));
-                }
-            } catch(RuntimeException ignored) { /* The user may have removed this folder. */ }
-        }
-
         if(video.legacyFile!=null) {
             File dir=new File(video.legacyFile).getParentFile();
             File[] files=dir==null?null:dir.listFiles();
@@ -96,8 +68,9 @@ final class CaptionFile {
                     found.putIfAbsent(rank,new Match(file.getName(),Uri.fromFile(file)));
             }
         } else if(Build.VERSION.SDK_INT>=29 && MediaStore.AUTHORITY.equals(video.uri.getAuthority())) {
+            String path=video.path;
             String volume=MediaStore.getVolumeName(video.uri);
-            String prefix=LinkedFolders.prefix(MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume)?"primary":volume);
+            String prefix=StoragePaths.prefix(MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume)?"primary":volume);
             Uri collection=MediaStore.Files.getContentUri(volume);
             if(path.startsWith(prefix))try(Cursor c=resolver.query(collection,
                     new String[]{OpenableColumns.DISPLAY_NAME,MediaStore.MediaColumns._ID},

@@ -8,6 +8,7 @@ public final class ListFilterChecks {
     public static void main(String[] args) throws Exception {
         Path root=Files.createTempDirectory("lumi-filter");
         Path trip=Files.createDirectory(root.resolve("Trip"));
+        Path trips=Files.createDirectory(root.resolve("Trips"));
         Path day=Files.createDirectory(trip.resolve("Day"));
         Path marker=Files.createFile(trip.resolve(".nomedia"));
         try {
@@ -23,11 +24,9 @@ public final class ListFilterChecks {
                     assert filter.include("DCIM/.secret/Day/","clip.mp4",null)==hidden;
                     assert filter.include("DCIM/Trip.1/","clip.mp4",null);
                     assert !filter.include("Trip/",".nomedia",null);
-                    filter.markDirectory("Movies/Trip/");
-                    assert filter.include("Movies/Trip/Day/","clip.mp4",null)==!recognize;
-                    assert filter.include("Movies/Trips/","clip.mp4",null);
-                    assert filter.include("DCIM/Trip/","clip.mp4",null);
-                    assert filter.include("외장 저장소 (1234)/Movies/Trip/","clip.mp4",null);
+                    assert filter.include("Trips/","clip.mp4",trips.toFile());
+                    assert !filter.include("Movies/",".pending-clip.mp4",null);
+                    assert !filter.include("Movies/",".trashed-clip.mp4",null);
                 }
             }
             Files.delete(marker);
@@ -36,6 +35,7 @@ public final class ListFilterChecks {
             Files.deleteIfExists(marker);
             Files.delete(day);
             Files.delete(trip);
+            Files.delete(trips);
             Files.delete(root);
         }
         System.out.println("Marker and hidden path checks passed.");

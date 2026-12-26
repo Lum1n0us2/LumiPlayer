@@ -31,9 +31,6 @@ with sync_playwright() as p:
           saveSettings(theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext,hideDelay){
               localStorage.setItem('native',JSON.stringify({theme,nomedia,showHidden,backgroundAudio,autoResume,autoNext,hideDelay}));
           },
-          linkedFolders(){return JSON.stringify(window.links || [])},
-          linkFolder(){window.links=[{key:'abc',path:'Movies/<Trip>'}];refreshSettings()},
-          unlinkFolder(key){window.revoked=key;window.links=[];refreshSettings()},
           updateSettings(clear){if(!clear)localStorage.removeItem('native')}
         };
     """)
@@ -64,14 +61,7 @@ with sync_playwright() as p:
     loc(".delays button").last.click()
     expect(loc("#currentDelay")).to_have_text("계속 표시")
     assert page.evaluate("JSON.parse(Lumi.readSettings()).hideDelay === 0")
-    expect(loc("#backgroundAudio")).not_to_be_checked()
-    expect(loc("#autoResume")).not_to_be_checked()
-    expect(loc("#autoNext")).to_be_checked()
-    loc("#autoResume").check()
-    loc("#autoNext").uncheck()
-    assert page.evaluate("JSON.parse(Lumi.readSettings()).autoResume && !JSON.parse(Lumi.readSettings()).autoNext")
-    loc("#backgroundAudio").check()
-    assert page.evaluate("JSON.parse(Lumi.readSettings()).backgroundAudio")
+    expect(loc("#settingsGeneral #thumbCache")).to_be_hidden()
     expect(loc("#settingsGeneral .setting").first).to_contain_text("테마")
     click("choose-theme")
     expect(loc("#panel")).to_be_visible()
@@ -89,14 +79,19 @@ with sync_playwright() as p:
     expect(loc("#settingsPage h2")).to_have_text("목록")
     expect(loc("#nomedia")).to_be_checked()
     expect(loc("#showHidden")).not_to_be_checked()
-    expect(loc("#linkedFolders")).to_be_visible()
-    click("link-folder")
-    expect(loc("#linkedPaths")).to_contain_text("Movies/<Trip>")
-    expect(loc("#nomedia")).to_be_checked()
-    expect(loc("#showHidden")).not_to_be_checked()
-    click("unlink-folder")
-    assert page.evaluate("window.revoked") == "abc"
-    loc("#settingsCatalog label").last.tap()
+    expect(loc("#settingsCatalog > *")).to_have_count(5)
+    assert loc("#settingsCatalog input").evaluate_all("inputs=>inputs.map(i=>i.id)") == [
+        "nomedia", "showHidden", "autoResume", "autoNext", "backgroundAudio"
+    ]
+    expect(loc("#backgroundAudio")).not_to_be_checked()
+    expect(loc("#autoResume")).not_to_be_checked()
+    expect(loc("#autoNext")).to_be_checked()
+    loc("#autoResume").check()
+    loc("#autoNext").uncheck()
+    assert page.evaluate("JSON.parse(Lumi.readSettings()).autoResume && !JSON.parse(Lumi.readSettings()).autoNext")
+    loc("#backgroundAudio").check()
+    assert page.evaluate("JSON.parse(Lumi.readSettings()).backgroundAudio")
+    loc("#settingsCatalog label:has(#showHidden)").tap()
     expect(loc("#showHidden")).to_be_checked()
     back()
     expect(loc("#settingsRoot")).to_be_visible()
@@ -114,6 +109,9 @@ with sync_playwright() as p:
     settings("catalog")
     expect(loc("#nomedia")).not_to_be_checked()
     expect(loc("#showHidden")).to_be_checked()
+    expect(loc("#backgroundAudio")).to_be_checked()
+    expect(loc("#autoResume")).to_be_checked()
+    expect(loc("#autoNext")).not_to_be_checked()
     loc("#showHidden").uncheck()
     back()
     back()
@@ -124,21 +122,18 @@ with sync_playwright() as p:
     expect(loc(".empty")).to_be_visible()
     click("close-search")
     settings("general")
-    expect(loc("#backgroundAudio")).to_be_checked()
-    expect(loc("#autoResume")).to_be_checked()
-    expect(loc("#autoNext")).not_to_be_checked()
     expect(loc("#currentDelay")).to_have_text("계속 표시")
     click("reset")
     click("confirm")
     expect(loc("#currentDelay")).to_have_text("3초")
-    expect(loc("#autoResume")).not_to_be_checked()
-    expect(loc("#autoNext")).to_be_checked()
-    expect(loc("#backgroundAudio")).not_to_be_checked()
     expect(loc("#currentTheme")).to_have_text("시스템 설정")
     back()
     click("catalog")
     expect(loc("#nomedia")).to_be_checked()
     expect(loc("#showHidden")).not_to_be_checked()
+    expect(loc("#autoResume")).not_to_be_checked()
+    expect(loc("#autoNext")).to_be_checked()
+    expect(loc("#backgroundAudio")).not_to_be_checked()
     back()
     back()
     assert ids() == "a"

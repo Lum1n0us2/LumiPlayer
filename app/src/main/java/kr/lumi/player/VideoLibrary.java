@@ -3,6 +3,7 @@ package kr.lumi.player;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
+import android.content.Intent;
 import android.content.UriPermission;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -24,6 +25,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
@@ -37,7 +39,6 @@ import java.util.UUID;
 final class VideoLibrary {
     private final Context context;
     private final ContentResolver resolver;
-    final LinkedFolders linked;
     static final class Target {
         final Uri uri;  // null for a physical folder
         final String name, path;
@@ -67,7 +68,6 @@ final class VideoLibrary {
     VideoLibrary(Context context) {
         this.context = context;
         resolver = context.getContentResolver();
-        linked=new LinkedFolders(resolver);
         details=new VideoDetails(context.getCacheDir());
         cache=new ThumbnailCache(new File(context.getCacheDir(),"thumbs-v1"));
     }
@@ -94,7 +94,7 @@ final class VideoLibrary {
     void documentChanged(Uri old, Uri updated) {
         if(old.equals(selected))selected=updated;
         if(old.equals(updated))return;
-        int read=android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        int read=Intent.FLAG_GRANT_READ_URI_PERMISSION;
         try { resolver.releasePersistableUriPermission(old,read); }
         catch(SecurityException ignored) {}
         if(updated!=null) {
@@ -119,18 +119,33 @@ final class VideoLibrary {
     }
     String getSelectedId() { return selectedId; }
 
+    private List<Uri> savedDocuments() {
+        List<Uri> documents=new ArrayList<>();
+        for(UriPermission grant:resolver.getPersistedUriPermissions()) {
+            if(!grant.isReadPermission())continue;
+            Uri uri=grant.getUri();
+            if(!DocumentsContract.isTreeUri(uri)) {
+                documents.add(uri);
+            } else if(StoragePaths.AUTHORITY.equals(uri.getAuthority()) && !grant.isWritePermission()) {
+                // Versions through 1.0.0 persisted read-only access to local directories.
+                try {resolver.releasePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+                catch(SecurityException ignored) { /* Already revoked. */ }
+            }
+        }
+        return documents;
+    }
+
     JSONArray scan(String access,Uri picked,ListFilter filter,boolean verify,BooleanSupplier cancelled) throws JSONException {
         if (picked != null) selected = picked;
         details.load();
         mediaRowsRead=metadataReads=0;
-        List<UriPermission> grants=resolver.getPersistedUriPermissions();
-        boolean reusable=selected==null && grants.isEmpty() && lastRows!=null
+        List<Uri> documents=savedDocuments();
+        boolean reusable=selected==null && documents.isEmpty() && lastRows!=null
                 && filter.showHidden==lastHidden && filter.recognizeNoMedia==lastMarkers;
         if(reusable && !verify && Build.VERSION.SDK_INT<30 && access.equals(signature))return lastRows;
         Map<String,Target> next = new LinkedHashMap<>();
         JSONArray rows = new JSONArray();
-        List<LinkedFolders.Video> extra=linked.scan(filter,cancelled);
-        boolean matching=selected!=null || !grants.isEmpty();
+        boolean matching=selected!=null || !documents.isEmpty();
         Map<String,String> indexed=new HashMap<>();
         if(cancelled.getAsBoolean())return rows;
         String stamp;
@@ -164,7 +179,7 @@ final class VideoLibrary {
                         relative=parent.replaceFirst("^/storage/[^/]+/?","");
                     }
                 }
-                String prefix=LinkedFolders.prefix(storage);
+                String prefix=StoragePaths.prefix(storage);
                 if(relative!=null) {
                     if(relative.equals("/"))relative="";
                     if(!relative.isEmpty() && !relative.endsWith("/"))relative+="/";
@@ -193,30 +208,9 @@ final class VideoLibrary {
                 rows.put(item);
             }
         }
-        for(LinkedFolders.Video v:extra) {
+        for(Uri document:documents) {
             if(cancelled.getAsBoolean())return rows;
-            String path=LinkedFolders.path(v.parent)+"/";
-            if(!filter.include(path,v.name,null) || indexed.containsKey(path+v.name))continue;
-            String relative=v.parent.substring(v.parent.indexOf(':')+1)+"/";
-            String volume=v.parent.substring(0,v.parent.indexOf(':'));
-            String id="t"+UUID.nameUUIDFromBytes((v.parent+"/"+v.name).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            indexed.put(path+v.name,id);
-            String folder=relative.substring(0,relative.length()-1);
-            folder=folder.substring(folder.lastIndexOf('/')+1);
-            String revision=revision(id,v.modified,v.bytes,v.type);
-            JSONObject item=existing(id,revision);
-            if(item==null) {
-                item=row(id,v.name,folder,v.bytes,0,v.modified,revision).put("path",path).put("mime",v.type);
-                readMetadata(item,v.uri,revision);
-            }
-            addFolders(next,LinkedFolders.prefix(volume),volume,relative);
-            next.put(id,new Target(v.uri,v.name,path,null,null));
-            rows.put(item);
-        }
-        for (UriPermission grant : grants) {
-            if(cancelled.getAsBoolean())return rows;
-            if(grant.isReadPermission() && !DocumentsContract.isTreeUri(grant.getUri()) && !grant.getUri().equals(selected))
-                addDocument(next,rows,grant.getUri(),filter,indexed);
+            if(!document.equals(selected))addDocument(next,rows,document,filter,indexed);
         }
         selectedId = selected == null ? null : addDocument(next,rows,selected,filter,indexed);
         // Do not offer a real folder operation on a mixed virtual group.
@@ -241,7 +235,7 @@ final class VideoLibrary {
         lastRows=rows;
         lastHidden=filter.showHidden;
         lastMarkers=filter.recognizeNoMedia;
-        signature=selected==null && grants.isEmpty()?stamp:null;
+        signature=selected==null && documents.isEmpty()?stamp:null;
         return rows;
     }
 
@@ -342,11 +336,11 @@ final class VideoLibrary {
                 String name=c.isNull(0)?"동영상":c.getString(0);
                 String parent="";
                 File directory=null;
-                if(LinkedFolders.AUTHORITY.equals(uri.getAuthority())) {
+                if(StoragePaths.AUTHORITY.equals(uri.getAuthority())) {
                     String doc=DocumentsContract.getDocumentId(uri);
-                    String path=LinkedFolders.path(doc);
+                    String path=StoragePaths.path(doc);
                     parent=path.substring(0,path.lastIndexOf('/')+1);
-                    File file=LinkedFolders.directory(doc);
+                    File file=StoragePaths.directory(doc);
                     if(file!=null)directory=file.getParentFile();
                     String duplicate=indexed.get(parent+name);
                     if(duplicate!=null)return duplicate;

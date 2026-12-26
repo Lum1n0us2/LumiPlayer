@@ -363,7 +363,7 @@ h1{font-size:23px}
 #settingsPage .toolbar button{margin-left:-9px}
 .settingsBody{padding:6px 0 34px}
 .setting{display:flex;align-items:center;justify-content:flex-start;gap:14px;text-align:left;font-size:16px;font-weight:600;min-height:56px;padding:12px 8px;width:100%;border-radius:0}
-.setting+.setting,#linkedFolders{border-top:1px solid var(--border)}
+.setting+.setting{border-top:1px solid var(--border)}
 .setting svg{flex:none;color:var(--muted);width:20px;height:20px}
 .setting i{display:flex;margin-left:auto}
 .setting i svg{width:17px;height:17px}
@@ -372,11 +372,6 @@ h1{font-size:23px}
 .setting>small+i{margin-left:-8px}
 .setting input{accent-color:var(--blue);flex:none;cursor:pointer;width:19px;height:19px}
 label.setting{cursor:pointer}
-#linkedFolders{padding:14px 6px}
-#linkedFolders small{display:block;font-size:13px}
-#linkedFolders button{font-size:14px;color:var(--tint);min-height:44px;flex:none}
-#linkedFolders button svg{width:18px}
-#linkedPaths>div{display:flex;gap:16px;justify-content:space-between;align-items:center;font-size:14px;overflow-wrap:anywhere}
 @media(max-width:767px){
   .selecting nav{visibility:hidden}
   #selectionBar{bottom:0;border-width:1px 0 0;border-radius:0;gap:4px;padding:6px 10px calc(6px + env(safe-area-inset-bottom))}

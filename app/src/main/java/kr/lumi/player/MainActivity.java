@@ -53,7 +53,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int ACCESS=10, OPEN=11, LINK_FOLDER=12, CAPTION=13;
+    private static final int ACCESS=10, OPEN=11, CAPTION=13;
     private CaptionSession captions;
     private PlaybackMenu playbackMenu;
     private AlertDialog resumeDialog;
@@ -422,41 +422,12 @@ public final class MainActivity extends Activity {
         captions.view.setPadding(0,0,0,bottom);
     }
 
-    void linkFolder() {
-        if(picking || files.busy() || !active)return;
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .putExtra(Intent.EXTRA_LOCAL_ONLY,true)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        try {picking=true;startActivityForResult(intent,LINK_FOLDER);}
-        catch(ActivityNotFoundException e) {
-            picking=false;
-            Toast.makeText(this,"폴더 선택기를 열 수 없습니다",Toast.LENGTH_SHORT).show();
-        }
-    }
-    void unlinkFolder(String key) {
-        library.linked.unlink(key);
-        refreshLinks();
-    }
-    private void refreshLinks() {
-        if(basic!=null)basic.refreshLinks();
-        else js("refreshSettings()");
-        scan(null);
-    }
-
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(request==CAPTION) {
             choosingCaption=false;
             if(captions!=null && result==RESULT_OK && data!=null && data.getData()!=null)
                 captions.selected(data.getData());
-            return;
-        }
-        if(request==LINK_FOLDER) {
-            if(result==RESULT_OK && data!=null && data.getData()!=null) {
-                boolean added=library.linked.link(data.getData());
-                Toast.makeText(this,added?"폴더를 연결했습니다":"기기 저장소의 하위 폴더를 선택해 주세요",Toast.LENGTH_SHORT).show();
-                if(added)refreshLinks();
-            }
             return;
         }
         if(request!=OPEN) {files.result(request,result,data);return;}
@@ -511,9 +482,6 @@ public final class MainActivity extends Activity {
                     .putBoolean("autoNext",next).putInt("hideDelay",hideDelay).apply();
             if(changed)ui.post(()->scan(null));
         }
-        @JavascriptInterface public String linkedFolders() {return library.linked.links().toString();}
-        @JavascriptInterface public void linkFolder() {ui.post(MainActivity.this::linkFolder);}
-        @JavascriptInterface public void unlinkFolder(String key) {ui.post(()->MainActivity.this.unlinkFolder(key));}
         @JavascriptInterface public void updateSettings(boolean clear) {
             BasicLibrary.updateOptions(options,clear);
             if(!clear)ui.post(()->scan(null));

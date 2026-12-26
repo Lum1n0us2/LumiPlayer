@@ -31,7 +31,7 @@ import java.util.function.Consumer;
  * is ever used as a filesystem path or a document grant. */
 final class FileActions {
     private static final int MEDIA_CONSENT=21, TREE=22, DOCUMENT=23, LEGACY_WRITE=24;
-    private static final String STORAGE=LinkedFolders.AUTHORITY;
+    private static final String STORAGE=StoragePaths.AUTHORITY;
     private static final String WRITE=Manifest.permission.WRITE_EXTERNAL_STORAGE;
     private final MainActivity owner;
     private final VideoLibrary library;
@@ -173,9 +173,7 @@ final class FileActions {
                     return;
                 }
                 uri=DocumentsContract.buildDocumentUriUsingTree(uri,DocumentsContract.getTreeDocumentId(uri));
-            } else if(!uri.equals(target.uri) && !(DocumentsContract.isTreeUri(target.uri)
-                    && STORAGE.equals(uri.getAuthority()) && STORAGE.equals(target.uri.getAuthority())
-                    && DocumentsContract.getDocumentId(uri).equals(DocumentsContract.getDocumentId(target.uri)))) {
+            } else if(!uri.equals(target.uri)) {
                 finish("선택한 동영상이 달라 변경하지 않았습니다",false);
                 return;
             }
@@ -202,7 +200,7 @@ final class FileActions {
                     updated=DocumentsContract.renameDocument(resolver,uri,newName);
                     if(updated==null)throw new IOException();
                 }
-                if(target.uri!=null && !DocumentsContract.isTreeUri(target.uri))library.documentChanged(uri,updated);
+                if(target.uri!=null)library.documentChanged(uri,updated);
                 owner.runOnUiThread(this::success);
             } catch(IOException | RuntimeException e) {owner.runOnUiThread(this::failure);}
         });

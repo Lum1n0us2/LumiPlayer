@@ -11,6 +11,11 @@ class FolderChecks {
         assert !FileActions.matchesDirectory(primary,"primary:DCIM/여행기");
         assert !FileActions.matchesDirectory(primary,"0000-0000:DCIM/여행");
         assert !FileActions.matchesDirectory(primary,null);
-        System.out.println("Directory grant checks passed.");
+        assert StoragePaths.path(primary+"/clip.mp4").equals("DCIM/여행/clip.mp4");
+        String external=StoragePaths.path("A35F-8C79:영상/Day 1/clip.mp4");
+        assert external.equals(StoragePaths.prefix("a35f-8c79")+"영상/Day 1/clip.mp4");
+        assert !external.equals(StoragePaths.path("primary:영상/Day 1/clip.mp4"));
+        assert StoragePaths.path("invalid").isEmpty();
+        System.out.println("Directory grant and storage path checks passed.");
     }
 }
