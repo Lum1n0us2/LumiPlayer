@@ -1,24 +1,37 @@
 name: Signed APK prerelease
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (e.g. v0.0.1)
+        type: string
+        required: true
   push:
     tags: ['v*']
 permissions:
   contents: write
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     timeout-minutes: 20
     steps:
+      - name: Validate release tag
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
       - uses: actions/checkout@v7
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Build APK
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
           ./gradlew --no-daemon :app:assembleRelease
       - name: Sign and verify
         env:
@@ -34,19 +47,19 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keyfile"
           unset KEYSTORE_BASE64
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
-          apk="LumiPlayer-$GITHUB_REF_NAME.apk"
+          apk="LumiPlayer-$RELEASE_TAG.apk"
           apksigner sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
           apksigner verify --verbose "$apk"
           aapt dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep -F "versionName='${GITHUB_REF_NAME#v}'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionName='${RELEASE_TAG#v}'" "$RUNNER_TEMP/badging.txt"
           sha256sum "$apk" > "$apk.sha256"
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          apk="LumiPlayer-$GITHUB_REF_NAME.apk"
-          gh release create "$GITHUB_REF_NAME" "$apk" "$apk.sha256" \
-            --verify-tag --prerelease --title "LumiPlayer $GITHUB_REF_NAME" \
+          apk="LumiPlayer-$RELEASE_TAG.apk"
+          gh release create "$RELEASE_TAG" "$apk" "$apk.sha256" \
+            --verify-tag --prerelease --title "LumiPlayer $RELEASE_TAG" \
             --notes-file RELEASE.md
