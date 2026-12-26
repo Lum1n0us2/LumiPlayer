@@ -391,3 +391,24 @@ label.setting{cursor:pointer}
   .setting small{font-size:13px}
   .check{width:22px;height:22px;top:5px;left:5px}
 }
+#settingsGestures select{min-height:44px;max-width:55%;margin-left:auto;padding:0 6px;font:inherit;font-size:14px;color:var(--tint);background:var(--bg);border:none;text-align:right}
+#settingsGestures label:has(select){padding-block:6px}
+#player:has(#shade:not([hidden])){touch-action:auto}
+#player #panel{color:var(--ink)}
+#panel h3{overflow-wrap:anywhere}
+.newPlaylist,.queueModes,.queueRow{display:flex;align-items:center;gap:10px}
+.newPlaylist input{min-width:0;flex:1;background:var(--hover);border-radius:6px;padding:10px}
+#panel [data-list] span,.queueRow span{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}
+.savedTracks{padding-left:22px}
+.savedTracks li{padding:6px 0;overflow-wrap:anywhere}
+.savedTracks small,.queueRow small{display:block;color:var(--tint)}
+.queueModes{justify-content:space-between;font-size:14px;margin-bottom:6px}
+.queueModes [aria-pressed=true]{font-weight:700}
+.queueRow{border-top:1px solid var(--border);padding:6px 0;min-height:54px;font-size:15px}
+.queueRow[aria-current]{padding-left:10px;gap:20px;font-weight:600}
+.queueRow[aria-current]>svg{color:var(--tint);flex:none}
+.dragTrack{cursor:grab;touch-action:none;color:var(--muted)}
+.queueRow.moving{opacity:.55}
+.queueRow.dropTrack{background:var(--accent);box-shadow:inset 0 2px var(--tint)}
+@media(min-width:768px) and (max-width:1000px){nav{gap:10px}nav button{font-size:14px;gap:4px}.toolbar{gap:16px}}
+@media(max-width:375px){.selectionActions button{font-size:12px}}

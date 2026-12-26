@@ -25,6 +25,7 @@ const title = v => escapeHtml(v.name.replace(/\.[^.]+$/,'') || v.name);
 const ratio = v => Math.min(100,(v.position || 0) * 100/(v.duration||1));
 const videoIndex=new Map();
 const byId = id => videoIndex.get(id);
+const temporary=id=>typeof id==='string' && id.startsWith('once_');
 // An interrupted migration or a full WebView store must not block startup or player exit.
 const record=value=>value!==null && typeof value==='object' && !Array.isArray(value);
 function readLocal(key) {
@@ -99,7 +100,7 @@ function loadHistory() {
   } catch {toast('이전 재생 기록을 불러오지 못했습니다.')}
 }
 function nativeHistory(id,position,seen,status) {
-  if(!serviceHistory)return;
+  if(!serviceHistory || temporary(id))return;
   const entry=historyEntry({position,seen,status});
   serviceHistory.set(id,entry);
   const v=byId(id);
@@ -108,6 +109,7 @@ function nativeHistory(id,position,seen,status) {
   if(v && !current){hero=0;render()}
 }
 function save(v) {
+  if(temporary(v.id))return;
   if(serviceHistory) {
     // The native service alone checkpoints playback, including during background audio.
     const item=state[v.id]??={};
@@ -281,7 +283,8 @@ function matchName(v,query) {
 let previousQuery='';
 function render(refine=false) {
   clearTimeout(searchTimer);
-  $('nav').innerHTML=tabs.map(([name,symbol],i)=>`<button data-action="tab" data-i="${i}" aria-pressed="${tab===i}">${icon(symbol,20)}${name}</button>`).join('');
+  $('nav').innerHTML=tabs.map(([name,symbol],i)=>`<button data-action="tab" data-i="${i}" aria-pressed="${tab===i}">${icon(symbol,20)}${name}</button>`).join('')+
+    `<button data-action="playlists" aria-haspopup="dialog">${icon('Playlist',20)}재생목록</button>`;
   renderHero();
   const query=normalized($('#search').value.trim());
   const narrow=refine && previousQuery && query.startsWith(previousQuery);
@@ -361,6 +364,7 @@ function libraryDelta(updates,removed,access) {
   if(!current)render();
 }
 function hidePanel() {
+  if($('#shade').parentElement!==document.body)document.body.append($('#shade'));
   $('#shade').hidden=true;
   lastFocus?.focus({preventScroll:true});
 }
@@ -387,6 +391,7 @@ function showFileInfo(f) {
   return dialog('파일 정보',`<p>${escapeHtml(f.name)}</p><dl>${[['경로',escapeHtml(f.path||'')],['해상도',resolution(f)],['프레임률',frameRate(f)],['크기',size(f.size)],['재생 시간',time(f.duration)],['수정 날짜',date(f.modified)]].map(([k,d])=>`<dt>${k}</dt><dd>${d||'—'}</dd>`).join('')}</dl>`);
 }
 function toggleFavorite(v) {
+  if(temporary(v.id))return;
   v.favorite=!v.favorite; save(v); render();
   toast(v.favorite?'즐겨찾기에 추가했습니다':'즐겨찾기에서 삭제했습니다');
 }
@@ -450,7 +455,7 @@ document.addEventListener('click',e=>{
     case 'sort': return optionsPanel();
     case 'apply': applyOptions();break;
     case 'settings': return openSettings();
-    case 'general': case 'catalog': return settingsSection(a);
+    case 'general': case 'catalog': case 'gestures': return settingsSection(a);
     case 'choose-theme': return chooseTheme();
     case 'choose-delay': return chooseDelay();
     case 'delay': prefs.hideDelay=i; return saveSettings();
@@ -461,6 +466,13 @@ document.addEventListener('click',e=>{
     case 'restore-folder': return restoreExcluded(b.dataset.path);
     case 'deselect': return selectEntry(null);
     case 'select-all': return selectAll();
+    case 'playlists': return openPlaylists([]);
+    case 'playlist-add': {
+      const ids=selection().files.map(v=>v.id);
+      selectEntry(null);
+      if(ids.length)openPlaylists(ids);
+      return;
+    }
     case 'selection-more': return selectionMenu(b);
     case 'pin': case 'exclude': case 'remove': case 'rename':
     case 'move': case 'copy': case 'share': case 'delete': return editSelected(a);

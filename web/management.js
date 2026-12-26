@@ -5,7 +5,39 @@ const themeIcons=['Monitor','Sun','Moon'];
 const hideDelays=[2,3,5,10,0];
 const hideDelay=()=>hideDelays.includes(prefs.hideDelay)?prefs.hideDelay:3;
 const delayLabel=seconds=>seconds?seconds+'초':'계속 표시';
+const speedChoices=Array.from({length:16},(_,i)=>(i+1)/4);
+const seekSteps=[5,10,15,30,60];
+const controlDefaults={tapAction:'seek',doubleAction:'toggle',holdAction:'boost',seekSeconds:10,defaultSpeed:1,autoPip:false};
+const actionLabels={seek:'좌우 이동',toggle:'재생/일시 정지',boost:'2배속',off:'끄기'};
+function controlSettings() {
+  const result={...controlDefaults};
+  for(const key of ['tapAction','doubleAction','holdAction']) {
+    const choice=prefs[key];
+    if(['seek','toggle','off'].includes(choice) || (key==='holdAction' && choice==='boost'))result[key]=choice;
+  }
+  if(seekSteps.includes(prefs.seekSeconds))result.seekSeconds=prefs.seekSeconds;
+  if(speedChoices.includes(prefs.defaultSpeed))result.defaultSpeed=prefs.defaultSpeed;
+  result.autoPip=prefs.autoPip===true;
+  return result;
+}
+for(const key of Object.keys(controlDefaults)) {
+  const field=$('#'+key);
+  if(key==='seekSeconds')for(const n of seekSteps)field.add(new Option(n+'초',n));
+  else if(key==='defaultSpeed')for(const rate of speedChoices)field.add(new Option(rate+'×',rate));
+  else if(key!=='autoPip')for(const [action,label] of Object.entries(actionLabels)) {
+    if(action!=='boost' || key==='holdAction')field.add(new Option(label,action));
+  }
+  field.onchange=()=>{
+    prefs[key]=key==='autoPip'?field.checked:typeof controlDefaults[key]==='number'?+field.value:field.value;
+    writeLocal('preferences',prefs);
+    android?.saveControls?.(JSON.stringify(controlSettings()));
+  };
+}
 function refreshSettings() {
+  for(const [key,value] of Object.entries(controlSettings())) {
+    if(key==='autoPip')$('#autoPip').checked=value;
+    else $('#'+key).value=value;
+  }
   $('#excludedCount').textContent=excluded.size+'개';
   const theme=prefs.theme||0;
   $('#currentDelay').textContent=delayLabel(hideDelay());
@@ -56,16 +88,18 @@ function chooseTheme() {
 function settingsSection(next) {
   const previous=section;
   section=next;
-  $('#settingsPage h2').textContent={root:'설정',general:'일반',catalog:'목록'}[section];
+  $('#settingsPage h2').textContent={root:'설정',general:'일반',catalog:'목록',gestures:'재생 및 제스처'}[section];
   $('#settingsRoot').hidden=section!=='root';
   $('#settingsGeneral').hidden=section!=='general';
   $('#settingsCatalog').hidden=section!=='catalog';
+  $('#settingsGestures').hidden=section!=='gestures';
   refreshSettings();
   window.scrollTo(0,0);
   const focus=section==='root' && previous!=='root' ? `[data-action="${previous}"]` : '#settingsPage [data-action=back]';
   $(focus).focus({preventScroll:true});
 }
 function openSettings() {
+  $('#toast').hidden=true;
   libraryScroll=window.scrollY;
   $('#library').hidden=true;
   $('#settingsPage').hidden=false;
@@ -161,7 +195,7 @@ function selectAll() {
 function selection() {
   const folders=[...selected.keys()].filter(key=>selected.get(key));
   const rows=new Map();
-  for(const v of resultVideos) {
+  for(const v of displayedGroups.length?resultVideos:visibleFiles) {
     if(selected.has(v.id))rows.set(v.id,v);
     else if(folders.length) {
       const start=folder?.length||0;

@@ -19,7 +19,7 @@ final class PlaybackGuardChecks {
         assert !progress.observe(true,true); // Rotation must not start a new session.
         assert progress.checkpoint(600_321,false)==600_321;
         assert PlaybackProgress.interval(1)>=4800;
-        for(float speed:new float[]{.5f,1f,1.25f,1.5f,1.75f,2f}) {
+        for(float speed:new float[]{.25f,.5f,1f,1.25f,1.5f,1.75f,2f,2.5f,3f,3.75f,4f}) {
             int delay=PlaybackProgress.interval(speed);
             assert delay>0 && delay<=5000 && (delay+100)*speed<=5000;
         }

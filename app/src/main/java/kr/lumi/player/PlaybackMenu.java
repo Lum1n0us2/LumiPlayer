@@ -17,27 +17,30 @@ import java.util.function.IntConsumer;
 /** Playback tools shared by WebView and the fallback player. Times are in media milliseconds. */
 final class PlaybackMenu extends PlayerSheet {
     private static final String[] MODES={"한 편만 재생","연속 재생","한 편 반복","전체 반복","랜덤 재생"};
-    private static final float[] RATES={.5f,.75f,1,1.25f,1.5f,2};
     private static final int[] MINUTES={0,1,5,10,15,30,45,60,90,120};
     private final PlaybackService service;
     private final SharedPreferences options;
-    private final TextView mode,speed,timer,range,buttonB,clear,time;
+    private QueueDialog queueDialog;
+    private final TextView queue,mode,speed,timer,range,buttonB,clear,time;
     private final String key;
     private final TreeSet<Integer> marks=new TreeSet<>();
     private final LinearLayout saved;
     private final Runnable tick=this::updateTime;
 
     PlaybackMenu(MainActivity owner,PlaybackService service,SharedPreferences options) {
-        super(owner,"재생 옵션",492);
+        super(owner,"재생 옵션",544);
         this.service=service;
         this.options=options;
         key="bookmarks:"+service.id();
-        for(String value:options.getStringSet(key,Collections.emptySet())) {
+        for(String value:service.temporary()?service.temporaryMarks:options.getStringSet(key,Collections.emptySet())) {
             try {
                 int mark=Integer.parseInt(value);
                 if(mark>=0)marks.add(mark);
             } catch(NumberFormatException ignored) { /* Keep the remaining bookmarks usable. */ }
         }
+        queue=choice("재생 대기열",()->queueDialog=new QueueDialog(this,service));
+        queue.setSingleLine();
+        queue.setEllipsize(android.text.TextUtils.TruncateAt.END);
         mode=choice("재생 방식",()->choose("재생 방식",MODES,service.mode(),service::mode));
         speed=choice("재생 속도",this::chooseSpeed);
         timer=choice("취침 타이머",this::chooseTimer);
@@ -70,6 +73,10 @@ final class PlaybackMenu extends PlayerSheet {
         refresh();
     }
 
+    @Override void dismiss() {
+        if(queueDialog!=null)queueDialog.dismiss();
+        super.dismiss();
+    }
     @Override void show(Runnable done) {
         super.show(()->{content.removeCallbacks(tick);done.run();});
         updateTime();
@@ -111,13 +118,14 @@ final class PlaybackMenu extends PlayerSheet {
         return (value==(int)value?Integer.toString((int)value):Float.toString(value))+"×";
     }
     private void chooseSpeed() {
-        String[] labels=new String[RATES.length];
+        String[] labels=new String[16];
         int selected=-1;
         for(int i=0;i<labels.length;i++) {
-            labels[i]=rate(RATES[i]);
-            if(RATES[i]==service.speed())selected=i;
+            float value=(i+1)*.25f;
+            labels[i]=rate(value);
+            if(value==service.speed())selected=i;
         }
-        choose("재생 속도",labels,selected,i->service.setSpeed(RATES[i]));
+        choose("재생 속도",labels,selected,i->service.setSpeed((i+1)*.25f));
     }
     private void chooseTimer() {
         String[] labels=new String[MINUTES.length];
@@ -125,7 +133,11 @@ final class PlaybackMenu extends PlayerSheet {
         for(int i=1;i<labels.length;i++)labels[i]=MINUTES[i]+"분";
         choose("취침 타이머",labels,service.sleepRemaining()>0?-1:0,i->service.sleepTimer(MINUTES[i]));
     }
-    private void refresh() {
+    void refresh() {
+        String next=service.nextInQueue();
+        int count=service.activeOrder().size();
+        queue.setText(next==null?String.format(java.util.Locale.KOREA,"%d개",count)
+                :String.format(java.util.Locale.KOREA,"%d개  ·  다음 %s",count,owner.videoTitle(next)));
         mode.setText(MODES[service.mode()]);
         speed.setText(rate(service.speed()));
         int a=service.pointA(),b=service.pointB();
@@ -161,7 +173,10 @@ final class PlaybackMenu extends PlayerSheet {
     private void saveBookmarks() {
         Set<String> values=new HashSet<>();
         for(int mark:marks)values.add(Integer.toString(mark));
-        options.edit().putStringSet(key,values).apply();
+        if(service.temporary()) {
+            service.temporaryMarks.clear();
+            service.temporaryMarks.addAll(values);
+        } else options.edit().putStringSet(key,values).apply();
         showBookmarks();
     }
     private void showBookmarks() {

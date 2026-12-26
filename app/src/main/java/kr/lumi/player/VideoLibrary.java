@@ -84,7 +84,11 @@ final class VideoLibrary {
         cache=new ThumbnailCache(new File(context.getCacheDir(),"thumbs-v1"));
     }
 
-    Target target(String key) { return sources.get(key); }
+    ExternalVideo external;
+    Target target(String key) {
+        if(external!=null && external.id.equals(key))return external.target;
+        return sources.get(key);
+    }
     Uri find(String id) {
         Target target=target(id);
         return target==null?null:target.uri;

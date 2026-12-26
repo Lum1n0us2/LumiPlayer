@@ -47,13 +47,19 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int ACCESS=10, OPEN=11, CAPTION=13;
+    private static final int ACCESS=10, OPEN=11, CAPTION=13, RESELECT=14;
+    private PlaylistDialogs savedLists;
+    private int viewRevision;
+    private boolean openingExternal;
+    private Runnable externalResult;
     private CaptionSession captions;
     private PlaybackMenu playbackMenu;
     private AlertDialog resumeDialog;
@@ -82,7 +88,8 @@ public final class MainActivity extends Activity {
     private PlayerLevels levels;
     private String lastDisplay,lastOptions;
     private PlaybackService playback;
-    private boolean enteringPip;
+    private boolean enteringPip,autoPipArmed,pipPermitted;
+    private int pipWidth,pipHeight;
     private FrameLayout root;
     private VideoLibrary library;
     private SharedPreferences options;
@@ -112,6 +119,7 @@ public final class MainActivity extends Activity {
         PlaybackHistory.upgrade(options);
         library=new VideoLibrary(getApplicationContext());
         files=new FileActions(this,library,worker,()->scan(null));
+        if(state==null)receiveIntent(getIntent());
         root=new FrameLayout(this);
         setContentView(root);
         bound=bindService(new Intent(this,PlaybackService.class),connection,BIND_AUTO_CREATE);
@@ -215,7 +223,7 @@ public final class MainActivity extends Activity {
 
     final class LocalAssets extends WebViewClient {
         static final java.util.regex.Pattern UI_ASSET=java.util.regex.Pattern.compile(
-                "index\\.html|mark\\.svg|style\\.css|(library|icons|player|video-display|view-options|management)\\.js");
+                "index\\.html|mark\\.svg|style\\.css|(library|icons|player|video-display|view-options|management|playlists)\\.js");
         @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail) {
             if(view==browser && !isDestroyed())useBasicLibrary();
             return true;
@@ -253,12 +261,123 @@ public final class MainActivity extends Activity {
         return Build.VERSION.SDK_INT>=34 && allowed(LIMITED);
     }
     private void loadLibrary() {
-        if(!active || !ready || requesting || picking || files.busy() || video!=null)return;
+        if(!active || !ready || requesting || picking || files.busy())return;
+        if(openingExternal) {
+            deliverExternal();
+            return;
+        }
+        if(video!=null || pendingPlayback!=null || library.external!=null)return;
         if(!allowed(READ) && !hasLimitedAccess() && !getPreferences(0).getBoolean("asked",false)) {
             requestAccess();
             return;
         }
         if(!scannedOnResume)scan(null,dirty || !watching);
+    }
+
+    List<String> queueCandidates() {
+        List<String> ids=new ArrayList<>();
+        Publication snapshot=published;
+        if(snapshot==null)return ids;
+        Set<String> excluded=new HashSet<>();
+        JSONArray paths=folderOptions().optJSONArray("excluded");
+        if(paths!=null)for(int i=0;i<paths.length();i++)excluded.add(paths.optString(i));
+        for(int i=0;i<snapshot.rows.length();i++) {
+            JSONObject row=snapshot.rows.optJSONObject(i);
+            String id=row.optString("id"),path=row.optString("path",row.optString("folder")+"/");
+            if(library.find(id)!=null && LibrarySelection.inScope(path,"",excluded))ids.add(id);
+        }
+        return ids;
+    }
+
+    boolean inLibrary(String id) {
+        return library.find(id)!=null;
+    }
+
+    String videoTitle(String id) {
+        VideoLibrary.Target target=library.target(id);
+        return target==null?"사용할 수 없는 영상":target.name;
+    }
+
+    void playlists(List<String> ids) {
+        if(!active || video!=null || files.busy() || openingExternal)return;
+        if(savedLists!=null)savedLists.dismiss();
+        savedLists=new PlaylistDialogs(this,options,dark);
+        savedLists.open(ids);
+    }
+
+    void playSaved(String id,List<String> order) {
+        requestVideo(id,0,new ArrayList<>(order),false,false,true);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        receiveIntent(intent);
+    }
+
+    private void receiveIntent(Intent intent) {
+        if(intent==null || !Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        // A return from Recents must not replay a stale, possibly revoked grant.
+        setIntent(new Intent(this,MainActivity.class).setAction(Intent.ACTION_MAIN));
+        if((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)
+            openExternal(intent.getData(),intent.getType());
+    }
+
+    private void openExternal(Uri uri,String type) {
+        int revision=++viewRevision;
+        openingExternal=true;
+        externalResult=null;
+        pendingError=pendingPlayback=null;
+        if(savedLists!=null)savedLists.dismiss();
+        if(resumeDialog!=null) {resumeDialog.dismiss();resumeDialog=null;}
+        worker.execute(()->{
+            try {
+                ExternalVideo file=ExternalVideo.inspect(getContentResolver(),uri,type);
+                ui.post(()->externalReady(revision,()->{
+                    if(video!=null)closePlayer();
+                    library.external=file;
+                    requestVideo(file.id,0,java.util.Collections.singletonList(file.id),true);
+                }));
+            } catch(IOException | RuntimeException error) {
+                ui.post(()->externalReady(revision,()->externalError(error)));
+            }
+        });
+    }
+
+    private void externalReady(int revision,Runnable result) {
+        if(revision!=viewRevision || isDestroyed() || isFinishing())return;
+        externalResult=result;
+        deliverExternal();
+    }
+
+    private void deliverExternal() {
+        if(!active || !ready || requesting || picking || files.busy() || externalResult==null)return;
+        Runnable result=externalResult;
+        externalResult=null;
+        openingExternal=false;
+        result.run();
+    }
+
+    private void externalError(Throwable error) {
+        int code=error instanceof androidx.media3.common.PlaybackException ex?ex.errorCode:0;
+        PlaybackIssue issue=PlaybackIssue.classify(code,error);
+        String message=issue==PlaybackIssue.PERMISSION || issue==PlaybackIssue.MISSING?
+                "동영상 접근 권한이 만료되었거나 파일을 찾을 수 없습니다. 파일을 다시 선택해 주세요.":
+                "읽을 수 있는 동영상 파일을 선택해 주세요.";
+        pendingError=()->new AlertDialog.Builder(this).setTitle("외부 동영상을 열 수 없습니다")
+                .setMessage(message).setNegativeButton("닫기",null)
+                .setPositiveButton("파일 다시 선택",(d,i)->{
+                    Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*")
+                            .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try {
+                        picking=true;
+                        startActivityForResult(intent,RESELECT);
+                    } catch(ActivityNotFoundException unavailable) {
+                        picking=false;
+                        Toast.makeText(this,"파일 선택기를 열 수 없습니다.",Toast.LENGTH_SHORT).show();
+                    }
+                }).show();
+        if(published==null && video==null)scan(null);
+        showPendingError();
     }
 
     private void requestAccess() {
@@ -282,6 +401,7 @@ public final class MainActivity extends Activity {
     private void scan(Uri picked) {scan(picked,true);}
     private void scan(Uri picked,boolean verify) {
         if(files.busy()){dirty=true;return;}
+        if(openingExternal)deliverExternal();
         scannedOnResume=true;
         dirty=false;
         ui.removeCallbacks(refreshChanges);
@@ -391,7 +511,7 @@ public final class MainActivity extends Activity {
                 if(playId!=null)code+=";navigate(1);playVideo(byId("+JSONObject.quote(playId)+"))";
                 if(!code.isEmpty())js(code);
             }
-            if(restore)showVideo(library.target(playback.id()),playback.position());
+            if(restore && !openingExternal)showVideo(library.target(playback.id()),playback.position());
         });
     }
     void thumbnailInfo(boolean clear) {
@@ -445,6 +565,11 @@ public final class MainActivity extends Activity {
                 captions.selected(data.getData());
             return;
         }
+        if(request==RESELECT) {
+            picking=false;
+            if(result==RESULT_OK && data!=null && data.getData()!=null)openExternal(data.getData(),"video/*");
+            return;
+        }
         if(request!=OPEN) {files.result(request,result,data);return;}
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
         if(uri!=null) {
@@ -495,9 +620,22 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String readHistory() {
             return PlaybackHistory.snapshot(options);
         }
+        @JavascriptInterface public void playlists(String selection) {
+            List<String> ids=new ArrayList<>();
+            try {
+                JSONArray rows=new JSONArray(selection);
+                for(int i=0;i<rows.length();i++)ids.add(rows.getString(i));
+            } catch(org.json.JSONException invalid) {return;}
+            ui.post(()->MainActivity.this.playlists(ids));
+        }
+        @JavascriptInterface public void saveControls(String data) {
+            try {Controls.save(options,new JSONObject(data));}
+            catch(org.json.JSONException invalid) {return;}
+        }
         @JavascriptInterface public String readSettings() {
             JSONObject data=new JSONObject();
             try {
+                Controls.read(options,data);
                 // Preserve the existing WebView theme until it has been shared with the fallback UI.
                 if(options.contains("theme"))data.put("theme",options.getInt("theme",0));
                 data.put("backgroundAudio",options.getBoolean("backgroundAudio",false));
@@ -699,11 +837,7 @@ public final class MainActivity extends Activity {
                     else closePlayer();
                 }
             });
-            if(pendingPlayback!=null) {
-                Runnable start=pendingPlayback;
-                pendingPlayback=null;
-                start.run();
-            }
+            if(pendingPlayback!=null)startPendingPlayback();
             else if(playback.backgroundActive() && active && ready)scan(null);
         }
         @Override public void onServiceDisconnected(ComponentName name) {
@@ -712,12 +846,24 @@ public final class MainActivity extends Activity {
         }
     };
 
+    private void startPendingPlayback() {
+        if(!active || playback==null || pendingPlayback==null)return;
+        Runnable start=pendingPlayback;
+        pendingPlayback=null;
+        start.run();
+    }
+
     private void failure() {
         String id=playback==null?videoId:playback.id();
         Throwable error=playback==null?null:playback.failure();
         List<String> order=playback==null?new ArrayList<>():playback.activeOrder();
         int attempted=playback==null?PlaybackHistory.position(options,id):playback.retryPosition();
+        boolean external=ExternalVideo.temporary(id);
         closePlayer();
+        if(external) {
+            externalError(error);
+            return;
+        }
         Runnable retry=id==null || library.find(id)==null?null:()->requestVideo(id,attempted,order,true,true);
         reportError(error,id,retry);
     }
@@ -753,12 +899,15 @@ public final class MainActivity extends Activity {
         requestVideo(id,saved,order,resume,false);
     }
     private void requestVideo(String id,int saved,List<String> order,boolean resume,boolean retry) {
-        if(!active || video!=null || resumeDialog!=null || pendingPlayback!=null)return;
+        requestVideo(id,saved,order,resume,retry,false);
+    }
+    private void requestVideo(String id,int saved,List<String> order,boolean resume,boolean retry,boolean fromSavedList) {
+        if(!active || video!=null || resumeDialog!=null || pendingPlayback!=null || openingExternal)return;
         VideoLibrary.Target item=library.target(id);
         if(item==null || item.uri==null) {reportError(new java.io.FileNotFoundException(),id,null);return;}
         if(!bound) {reportError(null,id,null);return;}
         if(playback==null) {
-            pendingPlayback=()->requestVideo(id,saved,order,resume,retry);
+            pendingPlayback=()->requestVideo(id,saved,order,resume,retry,fromSavedList);
             return;
         }
         // Retrying a failed "start over" must not jump to the old resume point.
@@ -767,7 +916,7 @@ public final class MainActivity extends Activity {
         JSONObject row=snapshot==null?null:snapshot.entries.get(id);
         int start=PlaybackHistory.resumePoint(offset,row==null?0:row.optDouble("duration",0));
         if(start<1000 || resume || options.getBoolean("autoResume",false)) {
-            playback.open(library,order,id,Math.max(0,start));
+            playback.open(library,order,id,Math.max(0,start),fromSavedList);
             return;
         }
         resumeDialog=new AlertDialog.Builder(this,dark?android.R.style.Theme_Material_Dialog_Alert:
@@ -775,8 +924,8 @@ public final class MainActivity extends Activity {
                 .setTitle("이어서 재생할까요?")
                 .setMessage(item.name+"\n"+DateUtils.formatElapsedTime(start/1000)+"에서 멈췄습니다.")
                 .setNeutralButton("취소",null)
-                .setNegativeButton("처음부터",(d,i)->playback.open(library,order,id,0))
-                .setPositiveButton("이어보기",(d,i)->playback.open(library,order,id,start))
+                .setNegativeButton("처음부터",(d,i)->playback.open(library,order,id,0,fromSavedList))
+                .setPositiveButton("이어보기",(d,i)->playback.open(library,order,id,start,fromSavedList))
                 .setOnDismissListener(d->resumeDialog=null).show();
     }
 
@@ -797,7 +946,11 @@ public final class MainActivity extends Activity {
                 root.addView(controller);
             }
             controller.track(item.name);
-        } else js("nativeTrack("+JSONObject.quote(id)+","+start+","+playback.muted()+")");
+        } else {
+            String setup=ExternalVideo.temporary(id) && library.external!=null
+                    ?"nativeExternal("+library.external.row()+");":"";
+            js(setup+"nativeTrack("+JSONObject.quote(id)+","+start+","+playback.muted()+")");
+        }
         updatePlaybackOptions();
         displayChanged();
         if(visible)video.attach(playback.output());
@@ -806,7 +959,7 @@ public final class MainActivity extends Activity {
         scene=new SeekPreview(this,item.playbackUri,frames);
         root.addView(scene,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         nextBatteryCheck=0;
-        captions.autoLoad(item);
+        if(!ExternalVideo.temporary(id))captions.autoLoad(item);
         if(controller!=null)controller.captionInset();
         else js("captionInset()");
         ui.removeCallbacks(clock);
@@ -851,6 +1004,7 @@ public final class MainActivity extends Activity {
             video.size(Math.round(size.width*size.pixelWidthHeightRatio),size.height);
         }
         video.setKeepScreenOn(playing && visible);
+        updateAutomaticPip(playing && !choosingCaption && !picking);
         if(controller!=null) {
             controller.sync(playing,ended?length:now,length);
         } else js("tick("+now/1000d+","+length/1000d+","+!playing+","+ended+","+JSONObject.quote(videoId)+")");
@@ -858,6 +1012,7 @@ public final class MainActivity extends Activity {
     private void releaseSurface() {
         ui.removeCallbacks(clock);
         if(video==null)return;
+        updateAutomaticPip(false);
         if(scene!=null) {
             scene.dismiss();
             root.removeView(scene);
@@ -887,6 +1042,9 @@ public final class MainActivity extends Activity {
             touchLocked=false;
             releaseSurface();
             if(playback!=null)playback.release();
+            boolean external=library.external!=null;
+            library.external=null;
+            if(external && published==null && active && !openingExternal)scan(null);
             if(controller!=null) {root.removeView(controller);controller=null;}
             setFullscreen(false);
             if(rotationLocked) {
@@ -926,13 +1084,14 @@ public final class MainActivity extends Activity {
             int mode=(int)value;
             if(mode<0 || mode>=VideoGeometry.COUNT)return;
             video.select(mode);
+            if(ExternalVideo.temporary(videoId))return;
             String key="aspect:"+videoId;
             if(mode==VideoGeometry.FIT)options.edit().remove(key).apply();
             else options.edit().putInt(key,mode).apply();
             return;
         }
         if(action.equals("resetZoom")) {video.select(video.frame.mode);return;}
-        if(action.equals("pip")) {enterPip();return;}
+        if(action.equals("pip")) {enterPip(false);return;}
         if(playback==null)return;
         if(action.equals("pause")) {playback.pause();return;}
         if(action.equals("mute")) {playback.mute(value!=0);return;}
@@ -963,39 +1122,80 @@ public final class MainActivity extends Activity {
         } catch(IllegalArgumentException | IllegalStateException e){js("toast('이 파일에서는 지원하지 않는 기능입니다')");}
     }
 
-    private void enterPip() {
-        if(enteringPip || isInPictureInPictureMode())return;
-        if(!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-            Toast.makeText(this,"이 기기에서는 화면 속 화면을 지원하지 않습니다",Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if(playback==null || !playback.ready() || !active) {
-            Toast.makeText(this,"동영상이 준비되면 다시 시도해 주세요",Toast.LENGTH_SHORT).show();
-            return;
-        }
+    private boolean supportsPip() {
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+    private boolean allowedPip() {
+        if(!supportsPip())return false;
+        try {
+            android.app.AppOpsManager ops=getSystemService(android.app.AppOpsManager.class);
+            int mode=ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_PICTURE_IN_PICTURE,
+                    android.os.Process.myUid(),getPackageName());
+            return mode==android.app.AppOpsManager.MODE_ALLOWED || mode==android.app.AppOpsManager.MODE_DEFAULT;
+        } catch(RuntimeException denied) {return false;}
+    }
+
+    private PictureInPictureParams pipParams(boolean automatic) {
         Rect bounds=new Rect();
         PictureInPictureParams.Builder params=new PictureInPictureParams.Builder();
-        // Keep PiP explicit even when background audio is enabled.
-        if(Build.VERSION.SDK_INT>=31)params.setAutoEnterEnabled(false);
+        if(Build.VERSION.SDK_INT>=31)params.setAutoEnterEnabled(automatic);
         if(video.getGlobalVisibleRect(bounds) && bounds.height()>0) {
             // Keep portrait and ultrawide videos within the platform's legal aspect range.
             int ratio=Math.round(1000f*video.getWidth()/Math.max(1,video.getHeight()));
             params.setAspectRatio(new Rational(Math.max(420,Math.min(2380,ratio)),1000));
             params.setSourceRectHint(bounds);
         }
+        return params.build();
+    }
+
+    // The existing player stays attached throughout PiP. If the platform refuses,
+    // the normal lifecycle chooses background audio or pause for that same player.
+    private void updateAutomaticPip(boolean playing) {
+        if(Build.VERSION.SDK_INT<31 || video==null)return;
+        boolean enabled=playing && pipPermitted && Controls.autoPip(options);
+        if(!enabled && !autoPipArmed)return;
+        int width=video.getWidth(),height=video.getHeight();
+        if(enabled==autoPipArmed && width==pipWidth && height==pipHeight)return;
+        if(!supportsPip())return;
+        try {
+            setPictureInPictureParams(pipParams(enabled));
+            autoPipArmed=enabled;
+            pipWidth=width;pipHeight=height;
+        } catch(IllegalStateException | IllegalArgumentException | SecurityException unsupported) {
+            autoPipArmed=false;
+        }
+    }
+
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if(Build.VERSION.SDK_INT<31 && Controls.autoPip(options) && !picking && !choosingCaption
+                && active && !isFinishing() && video!=null && playback!=null && playback.playing() && allowedPip())
+            enterPip(true);
+    }
+
+    private void enterPip(boolean automatic) {
+        if(enteringPip || isInPictureInPictureMode())return;
+        if(!supportsPip()) {
+            if(!automatic)Toast.makeText(this,"이 기기에서는 화면 속 화면을 지원하지 않습니다",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(video==null || playback==null || !playback.ready() || !active) {
+            if(!automatic)Toast.makeText(this,"동영상이 준비되면 다시 시도해 주세요",Toast.LENGTH_SHORT).show();
+            return;
+        }
         enteringPip=true;
         cancelInput();
         video.pictureInPicture(true);
         showOverlay(false);
         try {
-            if(enterPictureInPictureMode(params.build()))return;
+            if(enterPictureInPictureMode(pipParams(autoPipArmed)))return;
         } catch(IllegalStateException | IllegalArgumentException | SecurityException ignored) {
             // Device policy, app access or the current window mode can prevent PiP.
         }
         enteringPip=false;
         video.pictureInPicture(false);
         showOverlay(true);
-        Toast.makeText(this,"화면 속 화면을 열 수 없습니다. 앱의 화면 속 화면 권한을 확인하세요.",Toast.LENGTH_LONG).show();
+        if(!automatic)Toast.makeText(this,"화면 속 화면을 열 수 없습니다. 앱의 화면 속 화면 권한을 확인하세요.",Toast.LENGTH_LONG).show();
     }
 
     private void showOverlay(boolean show) {
@@ -1045,11 +1245,14 @@ public final class MainActivity extends Activity {
         active=false;scannedOnResume=false;
         cancelInput();
         if(levels!=null)levels.applyBrightness(false);
-        if(video!=null && !enteringPip && !isInPictureInPictureMode() && !audioInBackground() && !interrupted())command("pause",0);
+        if(video!=null && !enteringPip && !isInPictureInPictureMode() && !autoPipArmed
+                && !audioInBackground() && !interrupted())command("pause",0);
         super.onPause();
     }
     @Override protected void onResume(){
         super.onResume();active=true;systemBars();
+        pipPermitted=Build.VERSION.SDK_INT>=31 && allowedPip();
+        startPendingPlayback();
         showPendingError();
         if(video!=null && playback!=null)playback.resumeIfFocused();
         // A quick return can coalesce the PiP callbacks. Restore controls from
@@ -1064,8 +1267,9 @@ public final class MainActivity extends Activity {
             video.pictureInPicture(false);
             showOverlay(true);
         }
-        loadLibrary();
         picking=false;
+        if(video!=null && playback!=null)updateAutomaticPip(playback.playing() && !choosingCaption);
+        loadLibrary();
     }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
@@ -1084,6 +1288,9 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy(){
         if(resumeDialog!=null)resumeDialog.dismiss();
+        if(savedLists!=null)savedLists.dismiss();
+        viewRevision++;
+        externalResult=null;
         pendingError=null;
         pendingPlayback=null;
         if(playback!=null)playback.observe(null);

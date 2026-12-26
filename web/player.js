@@ -11,7 +11,7 @@ let playlist=[], index=-1, gesture=null, pendingTap=null, feedbackTimer;
 const pointers=new Map();
 let pinch=null;
 $('#captions').hidden=!android;
-$('#playOptions').hidden=!android;
+$('#playOptions').hidden=false;
 // The native subtitle layer stays above the video and below these transparent controls.
 function captionInset() {
   if(!current || !android?.inset || !player.clientHeight)return;
@@ -95,26 +95,28 @@ function beginHold(){
   if(!gesture || gesture.axis || !current || touchLocked || pinch)return;
   clearTap();
   gesture.axis='hold';
-  if(paused)return;
+  const action=controlSettings().holdAction;
+  if(action!=='boost')return runGesture(action,gesture.x);
+  if(paused || (!android && !setBrowserRate(2)))return;
   boosting=true;
   clearScene();
   meter.hidden=true;
   fast.hidden=false;
-  if(android)android.control('boost',1);else video.playbackRate=2;
+  if(android)android.control('boost',1);
 }
 function endHold(){
   clearTimeout(holdTimer);
   if(!boosting)return;
   boosting=false;
   fast.hidden=true;
-  if(android)android.control('boost',0);else video.playbackRate=speed;
+  if(android)android.control('boost',0);else setBrowserRate(speed);
 }
 function syncButtons() {
   $('#toggle').innerHTML=icon(paused?'Play':'Pause',28,true);
   $('#toggle').ariaLabel=paused?'재생':'일시 정지';
   if(!android){
-    $('[data-action=previous-video]').disabled=index<=0;
-    $('[data-action=next-video]').disabled=index>=playlist.length-1;
+    $('[data-action=previous-video]').disabled=index<=0 && !playedQueue.length;
+    $('[data-action=next-video]').disabled=index>=playlist.length-1 && !repeatQueue;
   }
   $('#mute').innerHTML=icon(muted?'VolumeX':'Volume2');
   $('#mute').ariaLabel=muted?'음소거 해제':'음소거';
@@ -123,6 +125,7 @@ function syncButtons() {
   $('#expand').ariaLabel=full?'전체 화면 종료':'전체 화면';
   $('#expand').setAttribute('aria-pressed',String(full));
   $('.top [data-action=exit]').ariaLabel=full?'전체 화면 종료':'목록으로 돌아가기';
+  $('.top [data-action=heart]').hidden=temporary(current.id);
   $('.top [data-action=heart]').innerHTML=icon('Heart',22,current.favorite);
 }
 function updateClock(seconds) {
@@ -134,7 +137,7 @@ function updateClock(seconds) {
 // A requested start, a metadata event and a scrub preview are not proof of playback.
 // Use a separate playhead until the browser starts or the service reports history.
 function checkpoint(newStart=false) {
-  if(serviceHistory || !current || !started)return;
+  if(serviceHistory || !current || temporary(current.id) || !started)return;
   const position=completed?0:android || video.error?playhead:video.currentTime;
   const status=completed?COMPLETED:WATCHING;
   if(!Number.isFinite(position) || (!newStart && current.position===position && current.status===status))return;
@@ -168,13 +171,18 @@ function playVideo(v,resume=false,position=resumePosition(v)) {
       <div class="confirm" data-id="${escapeHtml(v.id)}"><button data-action="restart">처음부터</button>
       <button class="primary" data-action="continue">이어보기</button></div>`);
   }
-  muted=false;
-  openTrack(playlist.indexOf(v.id),position);
+  startQueue(playlist,playlist.indexOf(v.id),position);
 }
 // Android owns the playlist so advancing also works while WebView is hidden.
+let externalVideo;
+function nativeExternal(row) {
+  if(android && temporary(row?.id))externalVideo={...row,status:UNPLAYED,favorite:false,position:0,seen:0};
+}
 function nativeTrack(id,ms,silent) {
-  const v=byId(id);
+  const v=temporary(id)?(externalVideo?.id===id?externalVideo:null):byId(id);
   if(!android || !v)return;
+  if(!$('#shade').hidden)hidePanel();
+  if(!temporary(id))externalVideo=null;
   muted=silent;
   displayTrack(v,ms/1000);
 }
@@ -188,6 +196,7 @@ function nativeOptions(id,prev,next,rate,active) {
 }
 function displayTrack(v,position) {
   cancelGesture();
+  $('#toast').hidden=true;
   if(current)checkpoint();
   else full=rotationLocked=false;
   clearInterval(checkpointTimer);
@@ -210,16 +219,27 @@ function displayTrack(v,position) {
   $('.top b').textContent=v.name;
   updateClock(playhead);syncButtons();reveal();
 }
+function setBrowserRate(rate) {
+  const before=video.playbackRate;
+  try {
+    video.playbackRate=rate;
+    if(video.playbackRate===rate)return true;
+  } catch {}
+  try {video.playbackRate=before} catch {}
+  displayFeedback('지원하지 않는 재생 속도입니다');
+  return false;
+}
 function openTrack(next,position=0) {
   const v=byId(playlist[next]);
   if(!v)return;
   index=next;
   displayTrack(v,position);
-  speed=prefs.speeds?.[v.id]||1;
-  syncButtons();
+  const requested=prefs.speeds?.[v.id]||controlSettings().defaultSpeed;
   video.src=v.src;
   video.muted=muted;
-  video.playbackRate=speed;
+  if(!setBrowserRate(requested) && video.playbackRate!==speed)setBrowserRate(speed);
+  speed=video.playbackRate;
+  syncButtons();
   video.currentTime=position;
   playBrowser();
 }
@@ -231,6 +251,7 @@ function playBrowser() {
 }
 function playbackError(error) {
   if(!current || android)return;
+  if(skipFailedTrack())return;
   const item=current;
   exitPlayer();
   const position=started?item.position:requestedPosition;
@@ -270,7 +291,9 @@ function exitPlayer(stoppedByAndroid=false) {
     if(document.fullscreenElement)document.exitFullscreen();
     video.pause();video.removeAttribute('src');video.load();
   }
+  externalVideo=null;
   current=null;playlist=[];index=-1;
+  if(!android)resetQueue();
   clearTimeout(timer);clearTimeout(minuteTimer);hero=0;
   if(browserBattery){browserBattery.onlevelchange=null;browserBattery=null}
   document.body.classList.remove('playing');player.hidden=true; render();
@@ -292,9 +315,9 @@ function playerAction(action) {
   if(action==='exit')return back();
   if(action==='previous-video' || action==='next-video') {
     const direction=action==='previous-video'?-1:1;
-    return android?android.control('move',direction):openTrack(index+direction);
+    return android?android.control('move',direction):advanceQueue(direction);
   }
-  if(action==='options')return android?.control('options',0);
+  if(action==='options')return android?android.control('options',0):queueDialog();
   if(action==='pip')return pictureInPicture();
   if(action==='captions')return android?.control('captions',0);
   if(action==='aspect')return changeAspect();
@@ -319,11 +342,10 @@ function playerAction(action) {
     else if(video.webkitEnterFullscreen)video.webkitEnterFullscreen();
   }
   if(action==='speed'){
-    const choices=[0.5,0.75,1,1.25,1.5,2];
-    speed=choices[(choices.indexOf(speed)+1)%choices.length];
-    if(android)android.control('speed',speed);
-    else {
-      video.playbackRate=speed;
+    const next=speedChoices[(speedChoices.indexOf(speed)+1)%speedChoices.length];
+    if(android)android.control('speed',next);
+    else if(setBrowserRate(next)) {
+      speed=next;
       prefs.speeds??={};
       prefs.speeds[current.id]=speed;
       writeLocal('preferences',prefs);
@@ -435,10 +457,15 @@ function midpoint() {
   const [a,b]=pointers.values();
   return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:Math.hypot(b.x-a.x,b.y-a.y)};
 }
+function runGesture(action,x) {
+  if(!current || touchLocked)return;
+  if(action==='toggle')playerAction('toggle');
+  if(action==='seek')skip((x<player.clientWidth/2?-1:1)*controlSettings().seekSeconds);
+}
 function singleTap(x) {
-  if(touchLocked)return;
+  if(!current || touchLocked)return;
   const side=x/player.clientWidth;
-  if(side<1/3 || side>2/3)skip(side<.5?-10:10);
+  if(side<1/3 || side>2/3)runGesture(controlSettings().tapAction,x);
   else if(controls.classList.contains('off'))reveal();
   else controls.classList.add('off');
 }
@@ -447,14 +474,14 @@ function tap(x,y) {
   if(pendingTap) {
     const first=pendingTap;
     clearTap();
-    if(Math.hypot(x-first.x,y-first.y)<48)return playerAction('toggle');
+    if(Math.hypot(x-first.x,y-first.y)<48)return runGesture(controlSettings().doubleAction,x);
     singleTap(first.x);
   }
   pendingTap={x,y,timer:setTimeout(()=>{pendingTap=null;singleTap(x)},300)};
 }
 // Suppress the native fling after a swipe, which can consume the next button tap.
 player.addEventListener('touchstart',e=>{
-  if(e.cancelable && !e.target.closest('button,input'))e.preventDefault();
+  if(e.cancelable && !e.target.closest('button,input,#shade'))e.preventDefault();
 },{passive:false});
 player.oncontextmenu=e=>e.preventDefault();
 player.onpointerdown=e=>{
@@ -463,7 +490,7 @@ player.onpointerdown=e=>{
     if(!e.target.closest('#unlock'))showUnlock();
     return;
   }
-  if(e.target.closest('button,input')){clearTap();return}
+  if(e.target.closest('button,input,#shade')){clearTap();return}
   if(!pointers.size && !e.isPrimary)return;
   player.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -569,10 +596,15 @@ window.addEventListener('resize',()=>{
   browserFrame.render();
 });
 video.addEventListener('loadedmetadata',()=>browserFrame.render());
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden)cancelGesture();
+document.addEventListener('visibilitychange',async()=>{
+  if(!document.hidden)return;
+  cancelGesture();
   if(android || !current || document.pictureInPictureElement===video)return;
-  if(document.hidden && !prefs.backgroundAudio)video.pause();
+  const session=trackSerial;
+  if(controlSettings().autoPip && !video.paused && document.pictureInPictureEnabled && video.requestPictureInPicture) {
+    try {await video.requestPictureInPicture();return} catch {}
+  }
+  if(session===trackSerial && document.hidden && !prefs.backgroundAudio && document.pictureInPictureElement!==video)video.pause();
 });
 if(!android) {
   for(const e of ['timeupdate','play','playing','pause','ended','loadedmetadata','seeked']){
@@ -580,6 +612,7 @@ if(!android) {
   }
   video.addEventListener('playing',()=>{
     if(!current || video.paused || video.readyState<2)return;
+    failedTracks.clear();
     const first=!started || completed;
     started=true;
     completed=false;
@@ -597,20 +630,21 @@ if(!android) {
     completed=true;
     clearInterval(checkpointTimer);
     checkpoint();
-    if(prefs.autoNext!==false)openTrack(index+1);
+    if(prefs.autoNext!==false || repeatQueue)advanceQueue(1);
   });
   video.addEventListener('error',()=>{if(current && video.error)playbackError(video.error)});
   window.addEventListener('pagehide',()=>checkpoint());
 }
 document.onkeydown=e=>{
   if(e.key==='Escape')return back();
+  if(!$('#shade').hidden)return;
   if(touchLocked){
     if(!e.target.closest('#unlock')){showUnlock();e.preventDefault()}
     return;
   }
   if(current && !e.target.closest('input,button')){
     if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
-      e.preventDefault();skip(e.key==='ArrowRight'?10:-10);return;
+      e.preventDefault();skip((e.key==='ArrowRight'?1:-1)*controlSettings().seekSeconds);return;
     }
     const actions={' ':'toggle',m:'mute',f:'fullscreen'};
     if(actions[e.key]){e.preventDefault();playerAction(actions[e.key])}

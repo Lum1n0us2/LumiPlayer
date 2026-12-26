@@ -37,7 +37,6 @@ import androidx.media3.exoplayer.PlayerMessage;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 
 import java.io.FileNotFoundException;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -78,7 +77,6 @@ public final class PlaybackService extends Service {
     private SharedPreferences options;
     private VideoLibrary library;
     private PlaybackQueue queue;
-    private List<String> order=Collections.emptyList();
     private Throwable failure;
     private int startPosition;
     private int pointA=-1,pointB=-1;
@@ -87,9 +85,14 @@ public final class PlaybackService extends Service {
     private final Runnable sleep=this::checkTimer;
     private String id,title;
     private boolean prepared,ended,foreground,hasAudio,background,muted,focused;
-    private boolean startWhenReady;
+    private boolean startWhenReady,skipFailures;
     private float speed=1f,appliedSpeed=1f;
     private boolean boosting;
+    private float previousSpeed=1f;
+    private long speedChangeAt;
+    private boolean retryingSpeed;
+    final java.util.Set<String> temporaryMarks=new java.util.HashSet<>();
+    private boolean recoveredDetach;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -99,7 +102,22 @@ public final class PlaybackService extends Service {
     void observe(Listener callback) {listener=callback;}
     String id() {return id;}
     Throwable failure() {return failure;}
-    List<String> activeOrder() {return new ArrayList<>(order);}
+    List<String> activeOrder() {return queue==null?Collections.emptyList():queue.snapshot();}
+    int failedCount() {return queue==null?0:queue.failures();}
+    boolean available(String key) {return library!=null && library.find(key)!=null;}
+    String nextInQueue() {return queue==null?null:queue.neighbor(1);}
+    void reorder(int from,int to) {queue.reorder(from,to);changed();}
+    void enqueue(String key,boolean next) {queue.enqueue(key,next);changed();}
+    void removeQueued(String key) {
+        String current=queue.remove(key);
+        if(current==null)close(false);
+        else if(!id.equals(current)){savePosition();load(0);}
+        else changed();
+    }
+    void selectQueued(String key) {
+        if(queue.select(key)){savePosition();load(0);}
+    }
+    boolean temporary() {return id!=null && id.startsWith("once_");}
     int retryPosition() {return progress.started()?PlaybackHistory.position(options,id):startPosition;}
     boolean ready() {return prepared;}
     boolean ended() {return ended;}
@@ -115,12 +133,15 @@ public final class PlaybackService extends Service {
     void mode(int next) {queue.mode(next);changed();}
 
     void open(VideoLibrary source,List<String> order,String key,int start) {
+        open(source,order,key,start,false);
+    }
+
+    void open(VideoLibrary source,List<String> order,String key,int start,boolean fromSavedList) {
         release();
         failure=null;
         id=key;
         startPosition=start;
         library=source;
-        this.order=order;
         queue=new PlaybackQueue(order,key,options.getBoolean("autoNext",true));
         background=options.getBoolean("backgroundAudio",false);
         muted=false;
@@ -147,12 +168,21 @@ public final class PlaybackService extends Service {
                 @Override public void onIsPlayingChanged(boolean playing) {
                     if(mp!=player)return;
                     if(playing && mp.isPlaying()) {
-                        progress.observe(true,false);
+                        if(progress.observe(true,false))playbackStarted();
                         checkpoint();
                     } else {
                         main.removeCallbacks(checkpoint);
                         if(mp.getPlaybackState()==Player.STATE_BUFFERING)savePosition();
                     }
+                }
+                @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters parameters) {
+                    // Wait until the setter returns before checking for asynchronous clamping.
+                    String track=id;
+                    main.post(()->{
+                        if(mp==player && track.equals(id) && prepared && speedChangeAt!=0
+                                && mp.getPlaybackParameters().speed!=appliedSpeed)
+                            restoreSpeed();
+                    });
                 }
                 @Override public void onVideoSizeChanged(VideoSize size) {
                     if(mp==player && listener!=null)listener.changed();
@@ -186,10 +216,21 @@ public final class PlaybackService extends Service {
                     // Never remove the player views from inside that traversal.
                     main.post(()->{
                         if(mp!=player || mp.getPlayerError()!=error)return;
-                        if(error.getCause() instanceof ExoTimeoutException timeout
+                        if(!recoveredDetach && error.getCause() instanceof ExoTimeoutException timeout
                                 && timeout.timeoutOperation==ExoTimeoutException.TIMEOUT_OPERATION_DETACH_SURFACE) {
                             // A slow decoder detached while the file picker was opening.
                             // Reuse the current item, position, tracks and playWhenReady.
+                            recoveredDetach=true;
+                            mp.prepare();
+                            return;
+                        }
+                        // A codec may reject a new operating rate only on its worker thread.
+                        if(!retryingSpeed && prepared && speedChangeAt!=0 && appliedSpeed!=previousSpeed
+                                && SystemClock.elapsedRealtime()-speedChangeAt<3000
+                                && error instanceof androidx.media3.exoplayer.ExoPlaybackException ex
+                                && ex.type==androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER) {
+                            retryingSpeed=true;
+                            restoreSpeed();
                             mp.prepare();
                             return;
                         }
@@ -197,15 +238,22 @@ public final class PlaybackService extends Service {
                     });
                 }
             });
-            load(start);
+            load(start,fromSavedList,true);
         } catch(RuntimeException e) {fail(e);}
     }
 
-    private void load(int start) {
+    private void load(int start) {load(start,true,true);}
+
+    private void load(int start,boolean skip,boolean playWhenReady) {
+        skipFailures=skip;
+        startWhenReady=playWhenReady;
         main.removeCallbacks(checkpoint);
         if(interrupted())abandonFocus();
         progress.reset();
         prepared=ended=boosting=hasAudio=false;
+        retryingSpeed=recoveredDetach=false;
+        speedChangeAt=0;
+        player.pause();
         id=queue.current();
         startPosition=start;
         VideoLibrary.Target item=library.target(id);
@@ -217,9 +265,9 @@ public final class PlaybackService extends Service {
     private void prepare(VideoLibrary.Target item,int start) {
         clearLoop();
         title=item.name;
-        speed=options.getFloat("speed:"+id,1f);
-        startWhenReady=true;
-        player.pause();
+        float fallback=Controls.defaultSpeed(options);
+        speed=temporary()?fallback:options.getFloat("speed:"+id,fallback);
+        if(!PlaybackSpeed.valid(speed))speed=fallback;
         renderers.durationUs=renderers.delayUs=0;
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT,false)
@@ -233,12 +281,35 @@ public final class PlaybackService extends Service {
         savePosition();
         main.removeCallbacks(checkpoint);
         prepared=false;
+        PlaybackQueue failedQueue=queue;
+        boolean canSkip=player!=null && skipFailures && (!progress.started() || mode()!=PlaybackQueue.STOP);
+        String next=canSkip?queue.afterFailure():null;
+        if(next!=null) {
+            // Missing documents can fail synchronously. Yield between attempts so a
+            // large invalid playlist cannot overflow the stack or block shutdown.
+            main.post(()->{
+                if(failedQueue==queue && next.equals(queue.current()))load(0,true,startWhenReady);
+            });
+            return;
+        }
         failure=error;
+        if(failedCount()>0)
+            Toast.makeText(this,"동영상 "+failedCount()+"개를 재생할 수 없어 멈췄습니다",Toast.LENGTH_LONG).show();
         close(true);
     }
 
     private void outputStarted() {
-        if(progress.observe(player.isPlaying(),true))checkpoint();
+        if(progress.observe(player.isPlaying(),true)) {
+            playbackStarted();
+            checkpoint();
+        }
+    }
+
+    private void playbackStarted() {
+        skipFailures=true;
+        queue.started();
+        if(queue.failures()>0)
+            Toast.makeText(this,"재생할 수 없는 동영상 "+queue.failures()+"개를 건너뛰었습니다",Toast.LENGTH_SHORT).show();
     }
 
     private void checkpoint() {
@@ -250,7 +321,7 @@ public final class PlaybackService extends Service {
     }
 
     private void savePosition() {
-        if(!prepared)return;
+        if(!prepared || temporary())return;
         int saved=progress.checkpoint(position(),ended);
         if(saved>=0 && PlaybackHistory.save(options,id,saved,ended) && listener!=null)
             listener.historyChanged(id);
@@ -361,7 +432,7 @@ public final class PlaybackService extends Service {
         if(pointB>=0 && (ended || position()>=pointB))seek(pointA);
         else if(ended)seek(0);
         player.play();
-        applySpeed(boosting?2f:speed);
+        if(!applySpeed(boosting?2f:speed)){boosting=false;speed=appliedSpeed;}
         changed();
     }
     void pause() {pause(false);}
@@ -399,32 +470,57 @@ public final class PlaybackService extends Service {
         changed();
     }
     void setSpeed(float value) {
-        if(!prepared || !Float.isFinite(value) || value<.5f || value>2f)return;
-        if(!boosting && !applySpeed(value))return;
+        if(!prepared || !PlaybackSpeed.valid(value) || !applySpeed(value))return;
+        boosting=false;
         speed=value;
-        options.edit().putFloat("speed:"+id,speed).apply();
+        if(!temporary())options.edit().putFloat("speed:"+id,speed).apply();
         changed();
     }
     boolean boost(boolean enable) {
         if(enable==boosting)return true;
         if(enable && !playing())return false;
-        if(playing() && !applySpeed(enable?2f:speed))return false;
+        if(playing() && !applySpeed(enable?2f:speed)) {
+            if(!enable){boosting=false;speed=appliedSpeed;}
+            return false;
+        }
         boosting=enable;
         changed();
         return true;
     }
+    private float setRate(float rate) {
+        player.setPlaybackSpeed(rate);
+        return player.getPlaybackParameters().speed;
+    }
+
     private boolean applySpeed(float value) {
-        if(value==appliedSpeed)return true;
-        try {
-            player.setPlaybackSpeed(value);
-            appliedSpeed=value;
-            checkpoint();
-            return true;
-        } catch(IllegalArgumentException | IllegalStateException e) {
-            Toast.makeText(this,"이 파일에서는 재생 속도를 변경할 수 없습니다",Toast.LENGTH_SHORT).show();
+        if(value==appliedSpeed && player.getPlaybackParameters().speed==value)return true;
+        if(!PlaybackSpeed.apply(appliedSpeed,value,this::setRate)) {
+            unsupportedRate();
             return false;
         }
+        previousSpeed=appliedSpeed;
+        appliedSpeed=value;
+        speedChangeAt=SystemClock.elapsedRealtime();
+        checkpoint();
+        return true;
     }
+
+    private void restoreSpeed() {
+        speedChangeAt=0;
+        if(!PlaybackSpeed.apply(1f,previousSpeed,this::setRate))previousSpeed=1f;
+        if(!boosting && !temporary() && options.contains("speed:"+id))
+            options.edit().putFloat("speed:"+id,previousSpeed).apply();
+        boosting=false;
+        speed=appliedSpeed=previousSpeed;
+        checkpoint();
+        unsupportedRate();
+        changed();
+    }
+
+    private void unsupportedRate() {
+        Toast.makeText(this,"지원하지 않는 배속입니다. 이전 속도로 돌아갑니다.",Toast.LENGTH_SHORT).show();
+    }
+
     boolean interrupted() {return interruption.pending();}
 
     private void focusChanged(int change) {
@@ -565,7 +661,6 @@ public final class PlaybackService extends Service {
         sleepAt=0;
         library=null;
         queue=null;
-        order=Collections.emptyList();
         startPosition=0;
         abandonFocus();
         leaveForeground();
@@ -574,8 +669,9 @@ public final class PlaybackService extends Service {
         id=null;
         renderers=null;
         prepared=ended=hasAudio=false;
-        boosting=false;
-        appliedSpeed=1f;
+        boosting=skipFailures=false;
+        speed=previousSpeed=appliedSpeed=1f;
+        temporaryMarks.clear();
         if(old!=null)old.release();
     }
     @Override public void onDestroy() {

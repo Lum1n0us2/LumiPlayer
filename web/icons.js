@@ -1,5 +1,6 @@
 // Lucide icons, see LICENSE-lucide.txt
 const paths={
+  "Playlist": "<path d='M3 5h17M3 11h9M3 17h6M16 12v9l6-4.5z'/>",
   "Copy": "<rect x='8' y='8' width='13' height='13' rx='2'/><path d='M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1'/>",
   "Move": "<path d='M22 9V7a2 2 0 0 0-2-2h-8L9 2H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7M12 14h10m-4-4 4 4-4 4'/>",
   "Share": "<circle cx='18' cy='5' r='3'/><circle cx='18' cy='19' r='3'/><circle cx='6' cy='12' r='3'/><path d='m8.6 10.5 6.8-4m-6.8 7 6.8 4'/>",

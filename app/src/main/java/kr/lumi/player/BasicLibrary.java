@@ -9,6 +9,8 @@ import java.util.HashMap;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -17,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.BiConsumer;
+import java.util.function.IntConsumer;
 import android.icu.text.Collator;
 import android.icu.text.RuleBasedCollator;
 import java.util.Locale;
@@ -49,13 +52,14 @@ import static kr.lumi.player.LibrarySelection.key;
 final class BasicLibrary extends LinearLayout {
     private int ink=0xff1a1a1a,muted=0xff616773,accent=0xff0066ff;
     private static final String[] THEMES={"시스템 설정","라이트","다크"};
-    private static final int ROOT=0,GENERAL=1,CATALOG=2;
+    private static final int ROOT=0,GENERAL=1,CATALOG=2,CONTROLS=3;
+    private static final String[] PAGES={"설정","일반","목록","재생 및 제스처"};
     private final MainActivity owner;
     private final Runnable refresh;
     private final LinearLayout settingsBody;
     private boolean dark;
     private int page;
-    private final TextView count,empty,access,folders,videos,summary,more;
+    private final TextView count,empty,access,folders,videos,summary;
     private final LinearLayout content,header,selectionHeader,tabs,selection;
     private final ScrollView settings;
     private final FileActions files;
@@ -185,6 +189,7 @@ final class BasicLibrary extends LinearLayout {
         videos=link("동영상",()->open(false,""));
         tabs.addView(folders,new LayoutParams(0,-1,1));
         tabs.addView(videos,new LayoutParams(0,-1,1));
+        tabs.addView(link("재생목록",()->owner.playlists(Collections.emptyList())),new LayoutParams(0,-1,1));
         content.addView(tabs,-1,dp(58));
         selection=new LinearLayout(owner);
         selection.addView(link("이동",()->runBatch("move")),new LayoutParams(0,-1,1));
@@ -193,8 +198,7 @@ final class BasicLibrary extends LinearLayout {
         TextView delete=link("삭제",()->runBatch("delete"));
         delete.setTextColor(0xffc5303c);
         selection.addView(delete,new LayoutParams(0,-1,1));
-        more=link("더보기",this::moreActions);
-        selection.addView(more,new LayoutParams(0,-1,1));
+        selection.addView(link("더보기",this::moreActions),new LayoutParams(0,-1,1));
         selection.setVisibility(GONE);
         content.addView(selection,-1,dp(58));
         settings=new ScrollView(owner);
@@ -312,7 +316,6 @@ final class BasicLibrary extends LinearLayout {
             if(batch.unknownSize)size=batch.bytes>0?size+" + 일부 미상":"용량 미상";
             String label="동영상 "+batch.ids.size()+"개 · "+size;
             summary.setText(label);
-            more.setVisibility(selected.size()==1 || batch.foldersOnly() || batch.removable()?VISIBLE:GONE);
         }
         ((BaseAdapter)list.getAdapter()).notifyDataSetChanged();
     }
@@ -327,6 +330,10 @@ final class BasicLibrary extends LinearLayout {
         LibrarySelection chosen=batch;
         if(chosen==null)return;
         Map<String,Runnable> actions=new LinkedHashMap<>();
+        actions.put("재생목록에 추가",()->{
+            clearSelection();
+            owner.playlists(new ArrayList<>(chosen.ids));
+        });
         if(chosen.keys.size()==1)actions.put("이름 변경",()->{
             clearSelection();
             files.edit(chosen.foldersOnly(),chosen.keys.iterator().next(),false);
@@ -461,13 +468,14 @@ final class BasicLibrary extends LinearLayout {
         settings.scrollTo(0,0);
         LinearLayout body=settingsBody;
         body.removeAllViews();
-        TextView title=text("←   "+(level==ROOT?"설정":level==GENERAL?"일반":"목록"),20,ink,true);
+        TextView title=text("←   "+PAGES[level],20,ink,true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setOnClickListener(v->back());
         body.addView(title,-1,dp(52));
         if(level==ROOT) {
-            addSetting("일반",null,"›",()->settingsPage(GENERAL));
-            addSetting("목록",null,"›",()->settingsPage(CATALOG));
+            addSetting(PAGES[GENERAL],null,"›",()->settingsPage(GENERAL));
+            addSetting(PAGES[CATALOG],null,"›",()->settingsPage(CATALOG));
+            addSetting(PAGES[CONTROLS],null,"›",()->settingsPage(CONTROLS));
         } else if(level==GENERAL) {
             addSetting("테마",null,THEMES[options.getInt("theme",0)]+"  ›",this::chooseTheme);
             int delay=hideDelay(options);
@@ -481,7 +489,9 @@ final class BasicLibrary extends LinearLayout {
             owner.thumbnailInfo(false);
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 1.0.3 (v17)",null,null);
+            addSetting("버전 기록","LumiPlayer 1.0.4 (v18)",null,null);
+        } else if(level==CONTROLS) {
+            controlSettings();
         } else {
             readFolders();
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
@@ -498,6 +508,43 @@ final class BasicLibrary extends LinearLayout {
             addCheck("오디오 중단 후 자동 재개","전화 등으로 잠시 멈춘 영상만 중단이 끝나면 다시 재생합니다.",
                     "resumeAfterInterruption",options.getBoolean("resumeAfterInterruption",false));
         }
+    }
+
+    private void controlSettings() {
+        for(Controls.Gesture gesture:Controls.Gesture.values()) {
+            String[] labels=new String[gesture.choices.size()];
+            for(int i=0;i<labels.length;i++)labels[i]=switch(gesture.choices.get(i)) {
+                case "seek" -> "좌우 이동";
+                case "toggle" -> "재생/일시 정지";
+                case "boost" -> "2배속";
+                default -> "끄기";
+            };
+            String current=labels[gesture.choices.indexOf(gesture.setting(options))];
+            controlChoice(gesture.title,current,labels,i->options.edit().putString(gesture.key,gesture.choices.get(i)).apply());
+        }
+        String[] intervals=new String[Controls.INTERVALS.length];
+        for(int i=0;i<intervals.length;i++)intervals[i]=Controls.INTERVALS[i]+"초";
+        controlChoice("이동 간격",Controls.seekSeconds(options)+"초",intervals,
+                i->options.edit().putInt("seekSeconds",Controls.INTERVALS[i]).apply());
+        String[] speeds=new String[16];
+        for(int i=0;i<speeds.length;i++)speeds[i]=speedLabel((i+1)*.25f);
+        controlChoice("기본 재생 속도",speedLabel(Controls.defaultSpeed(options)),speeds,
+                i->options.edit().putFloat("defaultSpeed",(i+1)*.25f).apply());
+        addCheck("홈 이동 시 자동 PiP","재생 중에 홈으로 이동하면 백그라운드 오디오보다 먼저 작은 창을 엽니다.",
+                "autoPip",Controls.autoPip(options));
+    }
+
+    private String speedLabel(float rate) {
+        return (rate==(int)rate?Integer.toString((int)rate):Float.toString(rate))+"×";
+    }
+
+    private void controlChoice(String title,String current,String[] choices,IntConsumer save) {
+        addSetting(title,null,current+"  ›",()->dialog().setTitle(title)
+                .setSingleChoiceItems(choices,Arrays.asList(choices).indexOf(current),(d,i)->{
+                    d.dismiss();
+                    save.accept(i);
+                    settingsPage(CONTROLS);
+                }).setNegativeButton("취소",null).show());
     }
 
     void cacheInfo(long bytes,boolean cleared) {
@@ -608,7 +655,7 @@ final class BasicLibrary extends LinearLayout {
     private void confirm(boolean clear) {
         dialog().setTitle(clear?"사용 기록을 삭제할까요?":"설정을 초기화할까요?")
                 .setMessage(clear?"재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기, 북마크는 유지됩니다.":
-                        "재생 속도, 화면 비율, 자막, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록, 즐겨찾기, 북마크와 폴더 고정·제외는 유지됩니다.")
+                        "재생 속도, 제스처, 화면 비율, 자막, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록, 즐겨찾기, 북마크, 재생목록과 폴더 고정·제외는 유지됩니다.")
                 .setNegativeButton("취소",null).setPositiveButton(clear?"기록 삭제":"초기화",(d,i)->{
                     updateOptions(options,clear);
                     // Apply the change to the bundled UI if the device upgrades WebView later.
@@ -640,6 +687,7 @@ final class BasicLibrary extends LinearLayout {
         } else {
             for(String key:options.getAll().keySet())
                 if(key.startsWith("aspect:") || key.startsWith("caption:") || key.startsWith("speed:") || key.startsWith("folderSort:"))edit.remove(key);
+            Controls.reset(edit);
             edit.remove("autoResume").remove("autoNext").remove("hideDelay").remove("resumeAfterInterruption");
             edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");
         }

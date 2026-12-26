@@ -152,7 +152,7 @@ final class CaptionSession implements Player.Listener {
 
     void changeDelay(int ms) {
         delay=Math.max(-30000,Math.min(30000,ms));
-        prefs.edit().putInt(syncKey,delay).apply();
+        if(!syncKey.startsWith("caption:sync:once_"))prefs.edit().putInt(syncKey,delay).apply();
         if(!useFile)service.subtitleDelay(delay);
         render();
     }

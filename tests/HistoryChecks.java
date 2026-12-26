@@ -14,7 +14,7 @@ final class HistoryChecks {
     private final Map<String,Object> disk=new HashMap<>();
     private int writes;
 
-    private SharedPreferences preferences() {
+    SharedPreferences preferences() {
         return (SharedPreferences)Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{SharedPreferences.class},(proxy,method,args)->switch(method.getName()) {
                     case "contains" -> disk.containsKey(args[0]);

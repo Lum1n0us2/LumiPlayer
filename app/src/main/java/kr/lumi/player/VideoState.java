@@ -20,6 +20,7 @@ final class VideoState {
     static synchronized void move(SharedPreferences prefs,String from,String to) {
         if(from.equals(to))return;
         SharedPreferences.Editor edit=prefs.edit();
+        SavedPlaylists.rekey(prefs,edit,from,to);
         for(String prefix:KEYS) {
             String old=prefix+from, next=prefix+to;
             if(!prefs.contains(old))continue;

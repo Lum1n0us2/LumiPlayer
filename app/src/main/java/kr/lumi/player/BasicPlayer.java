@@ -1,5 +1,6 @@
 package kr.lumi.player;
 
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -23,6 +24,7 @@ final class BasicPlayer extends FrameLayout {
     private static final String[] MODES={"화면 맞춤","화면 채우기","원본 크기","화면 비율 강제 맞춤"};
     private static final String[] SHORT_MODES={"맞춤","채움","원본","늘림"};
     private final MainActivity owner;
+    private final SharedPreferences preferences;
     private final LinearLayout top,bottom,info,heading;
     private final FrameLayout row;
     private final LayoutParams wideInfo=new LayoutParams(-1,-1);
@@ -50,6 +52,7 @@ final class BasicPlayer extends FrameLayout {
     BasicPlayer(MainActivity owner) {
         super(owner);
         this.owner=owner;
+        preferences=owner.getSharedPreferences("basicLibrary",0);
         setClickable(true);
         setWillNotDraw(false);
         setMotionEventSplittingEnabled(false);
@@ -276,7 +279,7 @@ final class BasicPlayer extends FrameLayout {
     }
     void track(String name) {
         cancelInput();
-        hideAfter=BasicLibrary.hideDelay(owner.getSharedPreferences("basicLibrary",0))*1000;
+        hideAfter=BasicLibrary.hideDelay(preferences)*1000;
         title.setText(name);
         clearPreview();
         tracking=scrubbing=panning=pinch=false;
@@ -327,6 +330,7 @@ final class BasicPlayer extends FrameLayout {
         owner.previewScene(value,origin,hold);
     }
     private void seek(int value) {
+        if(touchLocked)return;
         owner.command("seek",value);
         preview(value,false);
         reveal();
@@ -417,20 +421,33 @@ final class BasicPlayer extends FrameLayout {
             return true;
         }
         @Override public boolean onSingleTapConfirmed(MotionEvent e) {
-            if(!isShown() || touchLocked)return false;
-            float x=e.getX()/getWidth();
-            if(x<1f/3 || x>2f/3)seek(clamp(position+(x<.5f?-10000:10000)));
-            else performClick();
+            gesture(Controls.Gesture.TAP,e);
             return true;
         }
         @Override public boolean onDoubleTap(MotionEvent e) {
-            if(isShown() && !touchLocked)togglePlayback();
+            gesture(Controls.Gesture.DOUBLE,e);
             return true;
         }
         @Override public void onLongPress(MotionEvent event) {
-            if(!isShown() || !playing || touchLocked || pinch || scrubbing || vertical)return;
-            holding=owner.holdSpeed(true);
-            if(holding)showGesture("2×  배속 재생");
+            gesture(Controls.Gesture.HOLD,event);
+        }
+        private void gesture(Controls.Gesture gesture,MotionEvent event) {
+            if(!isShown() || getWidth()==0 || pinch || scrubbing || vertical || panStarted)return;
+            float x=event.getX()/getWidth();
+            switch(gesture.action(preferences,x,touchLocked)) {
+                case "controls" -> performClick();
+                case "toggle" -> togglePlayback();
+                case "seek" -> {
+                    origin=position;
+                    seek(Controls.seekTarget(preferences,position,duration,x));
+                }
+                case "boost" -> {
+                    if(playing && owner.holdSpeed(true)) {
+                        holding=true;
+                        showGesture("2×  배속 재생");
+                    }
+                }
+            }
         }
         @Override public boolean onScroll(MotionEvent start,MotionEvent e,float dx,float dy) {
             if(start==null || holding || e.getPointerCount()!=1)return false;
