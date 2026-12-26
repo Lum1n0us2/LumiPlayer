@@ -114,6 +114,25 @@ final class HistoryChecks {
         int saved=writes;
         assert !PlaybackHistory.save(prefs,"A",600_321,false) && writes==saved;
         assert PlaybackHistory.position(preferences(),"A")==600_321;
+        long dismissedAt=prefs.getLong("seen:A",0);
+        assert PlaybackHistory.save(prefs,"A",600_321,false,true);
+        assert prefs.getLong("seen:A",0)!=dismissedAt && PlaybackHistory.position(prefs,"A")==600_321;
+        disk.put("speed:A",1.5f);
+        disk.put("caption:sync:A",-300);
+        disk.put("audio:sync:A",800);
+        disk.put("savedPlaylists","preserve");
+        Map<String,Object> retained=new HashMap<>(disk);
+        for(String key:new String[]{"seen:A","position:A","status:A"})retained.remove(key);
+        assert !PlaybackHistory.clear(prefs,null) && !PlaybackHistory.clear(prefs,"");
+        assert !PlaybackHistory.clear(prefs,"once_A") && !PlaybackHistory.clear(prefs,"A:B");
+        assert PlaybackHistory.clear(prefs,"A") && disk.equals(retained);
+        assert PlaybackHistory.position(prefs,"A")==0 && PlaybackHistory.status(prefs,"A")==1;
+        if(json) {
+            assert PlaybackHistory.importWeb(prefs,"{\"A\":{\"position\":30,\"seen\":150}}");
+            JSONObject snapshot=new JSONObject(PlaybackHistory.snapshot(prefs));
+            assert !snapshot.has("A") && snapshot.getJSONObject("D").getDouble("position")==25.075;
+        }
+        System.out.println("Replay at the same offset and per-video history deletion passed.");
         assert PlaybackHistory.save(prefs,"A",605_321,false);
         assert 610_320-PlaybackHistory.position(preferences(),"A")<5000;
         assert PlaybackHistory.save(prefs,"A",620_000,true);

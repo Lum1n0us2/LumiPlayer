@@ -14,9 +14,46 @@ const sorts = [
 ];
 const fields = {
   thumb:'썸네일', length:'재생 시간', extension:'확장자', modified:'수정일',
-  size:'파일 크기', seen:'재생일', resolution:'해상도', fps:'프레임률', path:'경로'
+  size:'파일 크기', seen:'재생일', resolution:'해상도', fps:'프레임률', path:'경로', status:'재생 상태'
 };
-const defaults={thumb:true,length:true,modified:true,size:true,overlay:true};
+const defaults={thumb:true,length:true,modified:true,size:true,overlay:true,status:true,
+  columns:0,thumbSize:'normal',spacing:'normal',nameLines:1};
+const densityFields={
+  columns:['격자 열 수',[[0,'자동'],[2,'2열'],[3,'3열'],[4,'4열'],[5,'5열']]],
+  thumbSize:['썸네일 크기',[['small','작게'],['normal','보통'],['large','크게']]],
+  spacing:['목록 간격',[['tight','좁게'],['normal','보통'],['wide','넓게']]],
+  nameLines:['파일명 표시',[[1,'한 줄'],[2,'두 줄'],[0,'전체 표시']]]
+};
+function densityValue(key) {
+  return densityFields[key][1].some(([value])=>value===display[key])?display[key]:defaults[key];
+}
+// Keep the user's column preference intact when text scaling, split view or folding
+// leaves too little room for a filename beside its 48px menu button.
+let observingDensity=false;
+function applyDensity(box) {
+  if(!observingDensity) {
+    observingDensity=true;
+    const refresh=()=>applyDensity(box);
+    new ResizeObserver(refresh).observe(box);
+    new MutationObserver(refresh).observe(document.documentElement,{attributes:true,attributeFilter:['style']});
+    window.addEventListener('resize',refresh);
+  }
+  for(const key of ['thumbSize','spacing','nameLines'])box.dataset[key]=densityValue(key);
+  const width=box.clientWidth;
+  if(!width)return;
+  const style=getComputedStyle(box);
+  const scale=Math.max(1,parseFloat(style.getPropertyValue('--text-scale'))||1,parseFloat(style.fontSize)/16);
+  const font=innerWidth<768?14:17;
+  const gap=parseFloat(style.columnGap)||0;
+  const minimum=48+5.5*font*scale+8;
+  const requested=densityValue('columns') || Number(style.getPropertyValue('--auto-columns')) || 2;
+  const fit=Math.max(1,Math.floor((width+gap)/(minimum+gap)));
+  const count=Math.min(requested,fit);
+  box.style.setProperty('--columns',count);
+  box.style.setProperty('--max-thumb',Math.max(64,width-68-5*font*scale)+'px');
+  const thumbWidth=list?box.querySelector('.thumb')?.offsetWidth:(width+gap)/count-gap;
+  box.classList.toggle('inlineTime',display.thumb && thumbWidth<90*scale);
+}
 const collate=new Intl.Collator('ko',{numeric:true,sensitivity:'base'});
 const extension=v=>v.name.match(/\.([^.]+)$/)?.[1].toUpperCase();
 const resolution=v=>v.width && v.height?`${v.width} × ${v.height}`:'';
@@ -97,7 +134,8 @@ function browse(items) {
 }
 function folderCard(group) {
   const detail=[`동영상 ${group.count}개`,display.size?size(group.size):'',prefs.flat?group.path:''];
-  return `<button class="entry folder" data-action="folder" data-folder="${escapeHtml(group.path)}">
+  const label=[group.name,pinned.has(group.path)?'상단 고정됨':'',...detail].filter(Boolean).join(', ');
+  return `<button class="entry folder" data-action="folder" data-folder="${escapeHtml(group.path)}" aria-label="${escapeHtml(label)}">
     ${display.thumb?`<div class="thumb">${icon('Folder',36)}<img loading="lazy" alt="" src="${escapeHtml(group.cover)}"></div>`:''}
     <div class="details"><strong>${pinned.has(group.path)?`<span title="상단 고정됨">${icon('Pin',18,true)}</span>`:icon('Folder',18,true)}${escapeHtml(group.name)}</strong>
     <small>${detail.filter(Boolean).map(escapeHtml).join('<em>·</em>')}</small></div></button>`;
@@ -105,11 +143,15 @@ function folderCard(group) {
 function metadata(v) {
   const overlay=display.thumb && display.overlay;
   const status=['','미재생','시청 중','완료'][v.status];
-  const parts={modified:date(v.modified),size:size(v.size),length:!overlay && v.duration?time(v.duration):'',
-    resolution:resolution(v),fps:frameRate(v),seen:v.seen?'재생 '+date(v.seen):sort===5?'':status,path:v.path};
-  const shown=Object.entries(parts).filter(([k,value])=>display[k] && value)
-    .map(([,text])=>`<span>${escapeHtml(text)}</span>`).join('');
-  return sort===5?`<span>${status}</span>`+shown:shown;
+  const fresh=v.status===UNPLAYED && !v.seen;
+  const badge=display.status && (fresh || v.status===COMPLETED);
+  const text=fresh?'새 영상':'시청 완료';
+  const symbol=fresh?'<i aria-hidden="true"></i>':icon('Check',14);
+  const label=badge?`<span class="watchState">${symbol}${text}</span>`:sort===5?`<span>${status}</span>`:'';
+  const parts={modified:date(v.modified),size:size(v.size),length:v.duration?time(v.duration):'',
+    resolution:resolution(v),fps:frameRate(v),seen:v.seen?'재생 '+date(v.seen):label?'':status,path:v.path};
+  return label+Object.entries(parts).filter(([key,value])=>display[key] && value)
+    .map(([key,value])=>`<span${key==='length' && overlay?' class="timeFallback"':''}>${escapeHtml(value)}</span>`).join('');
 }
 
 let draft;
@@ -117,6 +159,10 @@ function optionsPanel() {
   draft={sort,ascending,list,flat:!!prefs.flat,display:{...display}};
   const pick=(key,value,label,symbol)=>`<button data-choice="${key}" data-value="${value}">${symbol?icon(symbol,18):''}${label}</button>`;
   const checkbox=(key,label)=>`<label><input type="checkbox" data-field="${key}" ${display[key]?'checked':''}>${label}</label>`;
+  const density=Object.entries(densityFields).map(([key,[label,choices]])=>
+    `<label>${label}<select aria-label="${label}" data-density="${key}">${choices.map(([value,text])=>
+      `<option value="${value}" ${densityValue(key)===value?'selected':''}>${text}</option>`).join('')}</select></label>`
+  ).join('');
   const options=sorts.map(([name,symbol],i)=>pick('sort',i,name,symbol)).join('');
   panel(`<div class="dialogTitle"><h3>보기 및 정렬</h3>${button('close','닫기','X')}</div>
     <div class="options">
@@ -127,6 +173,7 @@ function optionsPanel() {
         <section><h4>배치</h4><div>${pick('list',false,'격자','LayoutGrid')}${pick('list',true,'목록','List')}</div></section>
         <section><h4>폴더 표시</h4><div>${pick('flat',false,'계층별')}${pick('flat',true,'한눈에')}</div></section>
       </div>
+      <div class="densityChoices">${density}</div>
       <details><summary>표시 항목 ${icon('ChevronDown',18)}</summary>
         <div class="fields">${Object.entries(fields).map(([k,v])=>checkbox(k,v)).join('')}</div>
         ${checkbox('overlay','재생 시간을 썸네일 위에 표시')}
@@ -149,6 +196,10 @@ function optionsPanel() {
     if(field==='sort' && draft.sort!==value)draft.ascending=[1,5,7,9].includes(value);
     draft[field]=value;
     refresh();
+  };
+  for(const select of el.querySelectorAll('[data-density]'))select.onchange=()=>{
+    const key=select.dataset.density;
+    draft.display[key]=typeof defaults[key]==='number'?Number(select.value):select.value;
   };
   for(const input of el.querySelectorAll('[data-field]'))input.onchange=()=>{
     draft.display[input.dataset.field]=input.checked;refresh();

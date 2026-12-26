@@ -171,8 +171,9 @@ public final class PlaybackService extends Service {
                 @Override public void onIsPlayingChanged(boolean playing) {
                     if(mp!=player)return;
                     if(playing && mp.isPlaying()) {
-                        if(progress.observe(true,false))playbackStarted();
-                        checkpoint();
+                        boolean first=progress.observe(true,false);
+                        if(first)playbackStarted();
+                        checkpoint(first);
                     } else {
                         main.removeCallbacks(checkpoint);
                         if(mp.getPlaybackState()==Player.STATE_BUFFERING)savePosition();
@@ -317,7 +318,7 @@ public final class PlaybackService extends Service {
     private void outputStarted() {
         if(progress.observe(player.isPlaying(),true)) {
             playbackStarted();
-            checkpoint();
+            checkpoint(true);
         }
     }
 
@@ -330,18 +331,20 @@ public final class PlaybackService extends Service {
             Toast.makeText(this,"재생할 수 없는 동영상 "+queue.failures()+"개를 건너뛰었습니다",Toast.LENGTH_SHORT).show();
     }
 
-    private void checkpoint() {
+    private void checkpoint() {checkpoint(false);}
+    private void checkpoint(boolean firstOutput) {
         main.removeCallbacks(checkpoint);
         if(!prepared || !progress.started() || !player.isPlaying())return;
         long deadline=SystemClock.uptimeMillis()+PlaybackProgress.interval(appliedSpeed);
-        savePosition();
+        savePosition(firstOutput);
         main.postAtTime(checkpoint,deadline);
     }
 
-    private void savePosition() {
+    private void savePosition() {savePosition(false);}
+    private void savePosition(boolean firstOutput) {
         if(!prepared || temporary())return;
         int saved=progress.checkpoint(position(),ended);
-        if(saved>=0 && PlaybackHistory.save(options,id,saved,ended) && listener!=null)
+        if(saved>=0 && PlaybackHistory.save(options,id,saved,ended,firstOutput) && listener!=null)
             listener.historyChanged(id);
     }
 

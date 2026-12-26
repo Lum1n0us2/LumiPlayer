@@ -34,6 +34,7 @@ final class BasicPlayer extends FrameLayout {
     private final GradientDrawable shadeTop=shade(GradientDrawable.Orientation.TOP_BOTTOM);
     private final GradientDrawable shadeBottom=shade(GradientDrawable.Orientation.BOTTOM_TOP);
     private boolean landscape,compact;
+    boolean exploring;
     private int hideAfter;
     private final ImageButton previous,toggle,next,back,expand,rotation,options;
     private boolean fullscreen,locked,pinch,panning;
@@ -123,10 +124,10 @@ final class BasicPlayer extends FrameLayout {
         info.setGravity(Gravity.CENTER_VERTICAL);
         info.addView(clock,new LinearLayout.LayoutParams(0,dp(40),1));
         options=button("재생 옵션",R.drawable.playback_options,()->owner.command("options",0));
-        info.addView(options,dp(48),dp(44));
+        info.addView(options,dp(48),dp(48));
         expand=button("전체 화면",R.drawable.fullscreen,()->owner.command("fullscreen",fullscreen?0:1));
-        info.addView(button("자막 및 오디오",R.drawable.captions,()->owner.command("captions",0)),dp(48),dp(44));
-        info.addView(expand,dp(48),dp(44));
+        info.addView(button("자막 및 오디오",R.drawable.captions,()->owner.command("captions",0)),dp(48),dp(48));
+        info.addView(expand,dp(48),dp(48));
         bottom.addView(info,stackedInfo);
         bar=new SeekBar(owner);
         bar.setContentDescription("재생 위치");
@@ -155,7 +156,7 @@ final class BasicPlayer extends FrameLayout {
                 seek(view.getProgress());
             }
         });
-        bottom.addView(bar,-1,dp(36));
+        bottom.addView(bar,-1,dp(48));
         row=new FrameLayout(owner);
         LinearLayout center=new LinearLayout(owner);
         center.setGravity(Gravity.CENTER);
@@ -349,7 +350,7 @@ final class BasicPlayer extends FrameLayout {
         bottom.setVisibility(show?VISIBLE:GONE);
         invalidate();
         captionInset();
-        if(show && playing && !tracking && !scrubbing && hideAfter>0)postDelayed(hide,hideAfter);
+        if(!exploring && show && playing && !tracking && !scrubbing && hideAfter>0)postDelayed(hide,hideAfter);
     }
 
     void setTouchLocked(boolean locked) {
@@ -361,7 +362,7 @@ final class BasicPlayer extends FrameLayout {
     private void showUnlock() {
         removeCallbacks(hideUnlock);
         unlock.setVisibility(VISIBLE);
-        postDelayed(hideUnlock,3000);
+        if(!exploring)postDelayed(hideUnlock,3000);
     }
     private void concealUnlock() {
         removeCallbacks(hideUnlock);
@@ -486,7 +487,7 @@ final class BasicPlayer extends FrameLayout {
     @Override public boolean performClick() {
         super.performClick();
         if(touchLocked)showUnlock();
-        else showBars(top.getVisibility()!=VISIBLE);
+        else showBars(exploring || top.getVisibility()!=VISIBLE);
         return true;
     }
     // Single taps call performClick from onSingleTapConfirmed, after the double-tap timeout.

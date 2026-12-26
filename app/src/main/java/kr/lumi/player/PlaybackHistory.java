@@ -44,12 +44,28 @@ final class PlaybackHistory {
     }
 
     static boolean save(SharedPreferences prefs,String id,int positionMs,boolean completed) {
+        return save(prefs,id,positionMs,completed,false);
+    }
+
+    static boolean save(SharedPreferences prefs,String id,int positionMs,boolean completed,boolean firstOutput) {
         if(id==null || id.isEmpty())return false;
         int offset=completed?0:Math.max(0,positionMs);
         int state=completed?COMPLETE:IN_PROGRESS;
-        if(prefs.getInt("status:"+id,0)==state && position(prefs,id)==offset)return false;
+        if(!firstOutput && prefs.getInt("status:"+id,0)==state && position(prefs,id)==offset)return false;
+        // A new viewing can start exactly at the previous checkpoint. Its new watch
+        // date retires a dismissal of the previous viewing from the resume banner.
+        long seen=System.currentTimeMillis();
+        if(seen==prefs.getLong("seen:"+id,0))seen++;
         prefs.edit().putInt("position:"+id,offset).putInt("status:"+id,state)
-                .putLong("seen:"+id,System.currentTimeMillis()).apply();
+                .putLong("seen:"+id,seen).apply();
+        return true;
+    }
+
+    static boolean clear(SharedPreferences prefs,String id) {
+        if(id==null || id.isEmpty() || id.startsWith("once_") || id.indexOf(':')>=0)return false;
+        synchronized(VideoState.class) {
+            prefs.edit().remove("position:"+id).remove("status:"+id).remove("seen:"+id).apply();
+        }
         return true;
     }
 

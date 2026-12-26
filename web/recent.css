@@ -1,0 +1,50 @@
+/* The banner can occupy just one pane, even when the viewport is wide. */
+#banner{container:resume / inline-size;min-width:0}
+#hero{height:auto;min-height:clamp(276px,23vw,318px)}
+#hero:after{background:linear-gradient(90deg,#09111cbd,#09111c99)}
+#hero .heroContent{width:100%;padding-block:18px}
+#hero button,.recentList button,.recentPages button{min-width:48px;min-height:48px}
+#hero button:focus-visible{outline-color:#fff}
+.heroHead,.heroFooter,.recentPages{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.heroHead{font-size:14px}
+.heroHead .eyebrow{margin-right:auto}
+.heroHead [data-action=recent]{gap:3px;font-weight:600}
+.heroHead [data-action=dismiss-banner]{border-radius:50%;background:#161a2266;margin-right:-8px}
+#hero h1{margin-top:4px}
+#hero .progress{flex-wrap:wrap;overflow-wrap:anywhere}
+#hero .progress div{max-width:100%}
+.heroFooter{justify-content:space-between;margin-top:24px}
+#hero .primary{margin:0}
+#hero .slides{position:static;margin-left:auto}
+.recentList{padding:0;margin:0;list-style:none}
+.recentList li{display:flex;align-items:center;gap:4px;padding:8px 0}
+.recentList li+li,.recentPages{border-top:1px solid var(--border)}
+.recentList [data-action=recent-play]{flex:1;min-width:0;justify-content:flex-start;text-align:left}
+.recentList img{width:26%;max-width:88px;aspect-ratio:16/9;object-fit:cover;border-radius:5px}
+.recentList span{min-width:0;overflow-wrap:anywhere}
+.recentList small{display:block;color:var(--muted);font-size:13px;margin-top:4px}
+.recentList [data-action=forget]{color:var(--muted);flex:none}
+.recentPages{justify-content:space-between;padding-top:8px}
+.recentPages button{color:var(--tint)}
+.recentPages button:disabled{color:var(--muted);opacity:.55}
+@container resume (max-width:767px){
+  #hero{min-height:222px;margin-bottom:22px}
+  #hero .heroContent{padding:14px 18px}
+  #hero .eyebrow,.heroHead{font-size:13px}
+  #hero h1{font-size:27px;margin:4px 0 14px}
+  #hero .progress{font-size:12px;gap:4px}
+  #hero .progress div{width:42%;margin-right:6px}
+  .heroFooter{margin-top:18px}
+  #hero .primary{font-size:14px;padding:0 16px}
+  #hero .slides{gap:6px}
+  #hero .slides div{gap:4px}
+  #hero .slides i{width:5px;height:5px}
+}
+@container resume (max-width:340px){
+  #hero h1{font-size:23px}
+  #hero .slides div{display:none}
+  #hero .heroContent{padding-inline:14px}
+}
+@media(max-width:360px){
+  .recentList img{display:none}
+}

@@ -1,0 +1,78 @@
+/* Column preferences are independent of how many cards currently fit in the pane. */
+#items{
+  --auto-columns:4;--thumb-ratio:.5625;--list-thumb:164px;
+  --row-gap:30px;--col-gap:22px;--spacing:1
+}
+#items[data-spacing=tight]{--spacing:.65}
+#items[data-spacing=wide]{--spacing:1.45}
+#items[data-thumb-size=small]{--thumb-ratio:.45;--list-thumb:120px}
+#items[data-thumb-size=large]{--thumb-ratio:.75;--list-thumb:208px}
+@media(max-width:1060px){#items{--row-gap:24px;--col-gap:16px}}
+@media(max-width:920px){#items{--auto-columns:3}}
+@media(max-width:767px){
+  #items{--auto-columns:2;--row-gap:19px;--col-gap:12px;--list-thumb:34%}
+  #items[data-thumb-size=small]{--list-thumb:26%}
+  #items[data-thumb-size=large]{--list-thumb:42%}
+}
+
+#items.grid{
+  grid-template-columns:repeat(var(--columns,var(--auto-columns)),minmax(0,1fr));
+  gap:calc(var(--row-gap) * var(--spacing)) calc(var(--col-gap) * var(--spacing))
+}
+#items.grid .thumb{aspect-ratio:1 / var(--thumb-ratio)}
+#items.grid .folder{align-self:start}
+#items.list .entry{padding-block:calc(14px * var(--spacing))}
+#items.list .thumb{width:min(var(--list-thumb),var(--max-thumb,100%))}
+#items.list .details{flex:1}
+#items button,#moreItems{min-height:48px;min-width:48px}
+#items .folder .details{padding-right:0}
+#items .folder .details small{white-space:normal;overflow-wrap:anywhere}
+#items .card .details{padding-right:48px;min-height:48px}
+#items .card .details small{margin-right:0;gap:2px 8px}
+#items .card .details small span+span:before{content:none}
+#items .card .more{width:48px;height:48px;right:0;bottom:auto}
+#items.grid .card .more{top:0;margin-top:calc(100% * var(--thumb-ratio) + 6px)}
+#items.grid.compact .card .more{margin-top:6px}
+#items.list .card .more{top:calc(50% - 24px)}
+#items.list[data-name-lines="0"] .entry{align-items:flex-start}
+#items.list[data-name-lines="0"] .card .more{top:calc(10px * var(--spacing))}
+#items.compact .entry.selected{padding-left:42px}
+#items.compact .entry.selected .details{padding-right:0}
+#items .details strong{overflow-wrap:anywhere}
+#items[data-name-lines="2"] .details strong{
+  white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2
+}
+#items[data-name-lines="0"] .details strong{white-space:pre-wrap;overflow:visible}
+#items .watchState{display:inline-flex;align-items:center;gap:4px;color:var(--tint);font-weight:600}
+#items .watchState i{width:.55em;height:.55em;border-radius:50%;background:currentColor;flex:none}
+#items .watchState svg{stroke-width:3;flex:none;width:1.05em;height:1.05em}
+#items:not(.inlineTime) .timeFallback,#items.inlineTime .thumb time{display:none}
+
+/* The options body scrolls independently so both buttons stay reachable in landscape. */
+.optionsModal #panel{--half:max(calc(50% - 3px),calc(112px * var(--text-scale,1)))}
+.optionsModal #panel button,.optionsModal #panel label,.optionsModal #panel summary,
+.optionsModal #panel select{min-height:48px;min-width:48px}
+.optionsModal .dialogTitle,.optionsModal .optionFooter{flex:none}
+.optionsModal .options{min-height:0;overflow-wrap:anywhere}
+.optionsModal .criteria,.optionsModal .direction{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--half)),1fr))
+}
+.optionsModal .layoutChoice{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(180px * var(--text-scale,1))),1fr))
+}
+.optionsModal .layoutChoice section{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.optionsModal .layoutChoice section h4{margin:0}
+.optionsModal .layoutChoice section>div{
+  flex:1 1 calc(160px * var(--text-scale,1));min-width:0;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(76px * var(--text-scale,1))),1fr))
+}
+.optionsModal .fields{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,max(33.33%,calc(90px * var(--text-scale,1)))),1fr))
+}
+.optionsModal .fields input{flex:none}
+.densityChoices{padding-block:6px;border-bottom:1px solid var(--border)}
+.densityChoices label{flex-wrap:wrap;justify-content:space-between;font-weight:600}
+.densityChoices select{
+  margin-left:auto;border:0;padding:0 6px;max-width:100%;text-align:right;
+  color:var(--tint);background:var(--bg);font:inherit
+}

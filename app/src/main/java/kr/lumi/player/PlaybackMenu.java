@@ -51,13 +51,13 @@ final class PlaybackMenu extends PlayerSheet {
         time=label("",14,HINT);
         title.addView(time);
         content.addView(title);
-        LinearLayout buttons=row();
-        equal(buttons,chip("A 시작",this::setA));
+        TextView buttonA=chip("A 시작",this::setA);
         buttonB=chip("B 끝",this::setB);
-        equal(buttons,buttonB);
         clear=chip("해제",()->{service.clearLoop();refresh();});
-        equal(buttons,clear);
-        content.addView(buttons);
+        buttonA.setContentDescription("구간 반복 시작 지점 설정");
+        buttonB.setContentDescription("구간 반복 끝 지점 설정");
+        clear.setContentDescription("구간 반복 해제");
+        actionRows(content,new TextView[]{buttonA,buttonB,clear});
         range=label("",13,HINT);
         range.setPadding(0,dp(9),0,dp(15));
         content.addView(range);
@@ -65,7 +65,10 @@ final class PlaybackMenu extends PlayerSheet {
 
         LinearLayout header=row();
         fill(header,label("북마크",15,INK),52);
-        header.addView(action("＋ 현재 위치 추가",this::addBookmark),-2,dp(48));
+        TextView add=action("＋ 현재 위치 추가",this::addBookmark);
+        add.setContentDescription("현재 위치에 북마크 추가");
+        add.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        header.addView(add,new LinearLayout.LayoutParams(0,-2,2));
         content.addView(header);
         saved=column();
         content.addView(saved);
@@ -89,13 +92,13 @@ final class PlaybackMenu extends PlayerSheet {
     }
     private TextView choice(String name,Runnable open) {
         LinearLayout line=row();
-        line.setFocusable(true);
-        line.setOnClickListener(v->open.run());
-        line.addView(label(name,15,INK),dp(100),dp(52));
+        button(line,open);
+        line.addView(label(name,15,INK),dp(100),-2);
         TextView value=label("",14,ACCENT);
         value.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         fill(line,value,52);
         TextView arrow=label("›",22,HINT);
+        arrow.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         arrow.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         line.addView(arrow,dp(20),dp(52));
         content.addView(line);
@@ -193,7 +196,7 @@ final class PlaybackMenu extends PlayerSheet {
             TextView remove=action("삭제",()->confirmRemove(mark));
             remove.setTextColor(HINT);
             remove.setContentDescription(stamp(mark)+" 북마크 삭제");
-            line.addView(remove,dp(48),dp(48));
+            line.addView(remove,dp(48),-2);
             saved.addView(line);
         }
     }

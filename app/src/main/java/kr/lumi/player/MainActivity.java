@@ -92,6 +92,10 @@ public final class MainActivity extends Activity {
     private boolean enteringPip,autoPipArmed,pipPermitted;
     private int pipWidth,pipHeight;
     private FrameLayout root;
+    private WindowPosture posture;
+    private final Rect cutout=new Rect();
+    private String lastEnvironment;
+    private boolean oled;
     private VideoLibrary library;
     private SharedPreferences options;
     private FileActions files;
@@ -122,6 +126,8 @@ public final class MainActivity extends Activity {
         files=new FileActions(this,library,worker,()->scan(null));
         if(state==null)receiveIntent(getIntent());
         root=new FrameLayout(this);
+        posture=new WindowPosture(this,this::layoutWindow);
+        root.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->layoutWindow());
         setContentView(root);
         bound=bindService(new Intent(this,PlaybackService.class),connection,BIND_AUTO_CREATE);
         if(Build.VERSION.SDK_INT>=35) {
@@ -133,16 +139,9 @@ public final class MainActivity extends Activity {
                 // controls, without shifting the whole video to one side.
                 if(fullscreen)view.setPadding(0,0,0,0);
                 else view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
-                View overlay=controller!=null?controller:browser;
-                if(overlay!=null && overlay.getLayoutParams() instanceof FrameLayout.LayoutParams margins) {
-                    int side=fullscreen?Math.max(safe.left,safe.right):0;
-                    int top=fullscreen?safe.top:0,bottom=fullscreen?safe.bottom:0;
-                    if(margins.leftMargin!=side || margins.rightMargin!=side
-                            || margins.topMargin!=top || margins.bottomMargin!=bottom) {
-                        margins.setMargins(side,top,side,bottom);
-                        overlay.setLayoutParams(margins);
-                    }
-                }
+                int side=fullscreen?Math.max(safe.left,safe.right):0;
+                cutout.set(side,fullscreen?safe.top:0,side,fullscreen?safe.bottom:0);
+                layoutWindow();
                 return WindowInsets.CONSUMED;
             });
         }
@@ -167,6 +166,78 @@ public final class MainActivity extends Activity {
         browser.addJavascriptInterface(new Bridge(),"Lumi");
         root.addView(browser);
         browser.loadUrl(ORIGIN+"index.html");
+    }
+
+    // Move controls independently of the decoder surface. The library uses both
+    // pages in book posture. In tabletop posture the larger page holds the UI.
+    private void layoutWindow() {
+        if(root==null || root.getWidth()==0)return;
+        int[] position=new int[2];
+        root.getLocationInWindow(position);
+        int x=root.getPaddingLeft()+cutout.left, y=root.getPaddingTop()+cutout.top;
+        int w=root.getWidth()-x-root.getPaddingRight()-cutout.right;
+        int h=root.getHeight()-y-root.getPaddingBottom()-cutout.bottom;
+        Rect hinge=posture.crease(position[0]+x,position[1]+y,w,h);
+        Rect margin=new Rect(cutout);
+        float density=getResources().getDisplayMetrics().density;
+        int gap=Math.round(8*density);
+        int left=0,right=0;
+        if(hinge!=null && !isInPictureInPictureMode()) {
+            if(hinge.height()>hinge.width()) {
+                if(browser!=null && Math.min(hinge.left,w-hinge.right)>=280*density) {
+                    left=Math.round(hinge.left/density);
+                    right=Math.round(hinge.right/density);
+                } else if(hinge.left>w-hinge.right)margin.right+=w-hinge.left+gap;
+                else margin.left+=hinge.right+gap;
+            } else if(hinge.top>h-hinge.bottom)margin.bottom+=h-hinge.top+gap;
+            else margin.top+=hinge.bottom+gap;
+        }
+        place(browser,margin);
+        place(basic,margin);
+        place(controller,margin);
+        if(controller!=null && controller.exploring!=posture.exploring()) {
+            controller.exploring=posture.exploring();
+            controller.reveal();
+        }
+        if(browser==null)return;
+        float scale=getResources().getConfiguration().fontScale;
+        int zoom=Math.round(100*scale);
+        if(browser.getSettings().getTextZoom()!=zoom)browser.getSettings().setTextZoom(zoom);
+        String config=scale+","+posture.exploring()+","+left+","+right;
+        if(ready && !config.equals(lastEnvironment)) {
+            lastEnvironment=config;
+            js("windowEnvironment("+config+")");
+        }
+    }
+    void fitSheet(android.view.Window window,int width,int height) {
+        View decor=getWindow().getDecorView();
+        int w=decor.getWidth(),h=decor.getHeight();
+        Rect hinge=posture.crease(0,0,w,h);
+        android.view.WindowManager.LayoutParams p=window.getAttributes();
+        p.x=p.y=0;
+        if(hinge!=null) {
+            int gap=Math.round(24*getResources().getDisplayMetrics().density);
+            if(hinge.height()>hinge.width()) {
+                int start=hinge.left,end=w-hinge.right;
+                width=Math.min(width,Math.max(start,end)-gap);
+                p.x=start>end?(start-w)/2:(w-end)/2;
+            } else {
+                int start=hinge.top,end=h-hinge.bottom;
+                height=Math.min(height,Math.max(start,end)-gap);
+                p.y=start>end?(start-h)/2:(h-end)/2;
+            }
+        }
+        p.width=Math.max(width,1);
+        p.height=Math.max(height,1);
+        window.setAttributes(p);
+    }
+
+    private static void place(View view,Rect insets) {
+        if(view==null || !(view.getLayoutParams() instanceof FrameLayout.LayoutParams p))return;
+        if(p.leftMargin==insets.left && p.topMargin==insets.top &&
+                p.rightMargin==insets.right && p.bottomMargin==insets.bottom)return;
+        p.setMargins(insets.left,insets.top,insets.right,insets.bottom);
+        view.setLayoutParams(p);
     }
 
     JSONObject folderOptions() {
@@ -218,13 +289,14 @@ public final class MainActivity extends Activity {
                 this::requestBasicVideo,this::requestRates);
         includeRates=basic.needsRates();
         root.addView(basic);
+        layoutWindow();
         ready=true;
         if(active)loadLibrary();
     }
 
     final class LocalAssets extends WebViewClient {
         static final java.util.regex.Pattern UI_ASSET=java.util.regex.Pattern.compile(
-                "index\\.html|mark\\.svg|style\\.css|(library|icons|player|video-display|view-options|management|playlists)\\.js");
+                "index\\.html|mark\\.svg|(style|layout|recent|density|player-controls)\\.css|(layout|library|icons|player|video-display|view-options|management|playlists)\\.js");
         @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail) {
             if(view==browser && !isDestroyed())useBasicLibrary();
             return true;
@@ -595,7 +667,7 @@ public final class MainActivity extends Activity {
 
     private final class Bridge {
         @JavascriptInterface public void initialize(boolean rates) {
-            ui.post(()->{published=null;includeRates=rates;ready=true;scannedOnResume=false;loadLibrary();});
+            ui.post(()->{published=null;includeRates=rates;ready=true;lastEnvironment=null;layoutWindow();scannedOnResume=false;loadLibrary();});
         }
         @JavascriptInterface public void thumbnails(boolean clear) {ui.post(()->thumbnailInfo(clear));}
         @JavascriptInterface public void refresh(){ui.post(()->scan(null));}
@@ -625,6 +697,9 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public String readHistory() {
             return PlaybackHistory.snapshot(options);
+        }
+        @JavascriptInterface public boolean clearHistory(String id) {
+            return PlaybackHistory.clear(options,id);
         }
         @JavascriptInterface public void playlists(String selection) {
             List<String> ids=new ArrayList<>();
@@ -656,7 +731,7 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void saveSettings(int theme,boolean nomedia,boolean hidden,boolean audio,
                                                      boolean resume,boolean next,int hideDelay,boolean interruption) {
-            if(theme<0 || theme>2)return;
+            if(theme<0 || theme>3)return;
             boolean changed=nomedia!=options.getBoolean("nomedia",true) || hidden!=options.getBoolean("showHidden",false);
             options.edit().putInt("theme",theme).putBoolean("nomedia",nomedia).putBoolean("showHidden",hidden)
                     .putBoolean("backgroundAudio",audio).putBoolean("autoResume",resume)
@@ -676,7 +751,7 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void pick(){ui.post(MainActivity.this::pickFile);}
         @JavascriptInterface public void grant(){ui.post(MainActivity.this::requestAccess);}
-        @JavascriptInterface public void theme(boolean value){ui.post(()->{dark=value;systemBars();});}
+        @JavascriptInterface public void theme(boolean value,boolean black){ui.post(()->{dark=value;oled=black;systemBars();});}
         @JavascriptInterface public void play(String id,int position,String playlist,boolean resume) {
             List<String> ids=new ArrayList<>();
             try {
@@ -713,13 +788,15 @@ public final class MainActivity extends Activity {
     boolean applyNativeTheme() {
         int theme=options.getInt("theme",0);
         boolean systemDark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        dark=theme==2 || (theme==0 && systemDark);
+        oled=theme==3;
+        dark=oled || theme==2 || (theme==0 && systemDark);
         systemBars();
         return dark;
     }
 
     @Override public void onConfigurationChanged(Configuration next) {
         super.onConfigurationChanged(next);
+        layoutWindow();
         cancelInput();
         if(basic!=null)basic.applyTheme();
         else systemBars();
@@ -728,7 +805,7 @@ public final class MainActivity extends Activity {
     private void systemBars() {
         boolean night=dark || video!=null;
         boolean immersive=fullscreen && !isInPictureInPictureMode();
-        int color=video!=null?Color.rgb(13,15,19):night?Color.rgb(25,26,28):Color.WHITE;
+        int color=oled?Color.BLACK:video!=null?Color.rgb(13,15,19):night?Color.rgb(25,26,28):Color.WHITE;
         root.setBackgroundColor(color);
         getWindow().setStatusBarColor(color);
         getWindow().setNavigationBarColor(color);
@@ -950,6 +1027,7 @@ public final class MainActivity extends Activity {
             if(controller==null) {
                 controller=new BasicPlayer(this);
                 root.addView(controller);
+                layoutWindow();
             }
             controller.track(item.name);
         } else {
@@ -1235,6 +1313,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStart(){
         super.onStart();
+        posture.start();
         visible=true;
         if(video!=null && playback!=null) {
             video.attach(playback.output());
@@ -1253,7 +1332,7 @@ public final class MainActivity extends Activity {
         cancelInput();
         if(levels!=null)levels.applyBrightness(false);
         if(video!=null && !enteringPip && !isInPictureInPictureMode() && !autoPipArmed
-                && !audioInBackground() && !interrupted())command("pause",0);
+                && !audioInBackground() && !interrupted() && !isInMultiWindowMode())command("pause",0);
         super.onPause();
     }
     @Override protected void onResume(){
@@ -1284,9 +1363,12 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStop(){
         visible=false;
+        posture.stop();
         ui.removeCallbacks(clock);
         if(video!=null) {
-            if(choosingCaption || audioInBackground() || interrupted()) {
+            boolean retain=isInMultiWindowMode() || isChangingConfigurations();
+            if(retain && !audioInBackground() && !interrupted())command("pause",0);
+            if(retain || choosingCaption || audioInBackground() || interrupted()) {
                 sync();
                 video.attach(null);
             } else closePlayer();

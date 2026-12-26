@@ -1,0 +1,128 @@
+:root.oled{--bg:#000;--border:#2c2d32;--hover:#16171a;--accent:#0e2444}
+.oled .playing:not(.native),.oled body:not(.native) #player{background:#000}
+:root{--fold-left:0px;--fold-right:0px;--safe-width:calc(100vw - var(--fold-left) - var(--fold-right))}
+#libraryMain main{min-width:0;container:library / inline-size}
+#libraryMain.split{
+  display:grid;grid-template-columns:clamp(208px,23%,296px) minmax(0,1fr);
+  column-gap:clamp(22px,3vw,48px);align-items:start
+}
+#folderPane{
+  position:sticky;top:0;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);
+  overflow:auto;padding:32px 16px 16px 4px;border-right:1px solid var(--border);
+  scrollbar-width:thin;min-width:0
+}
+#folderPane h2{margin:0 12px 16px}
+#folderPane button,#folderPane .currentFolder{
+  display:flex;align-items:center;gap:10px;justify-content:flex-start;width:100%;
+  text-align:left;padding:12px;min-height:52px;border-radius:8px;overflow-wrap:anywhere
+}
+#folderPane svg{flex:none;color:var(--tint)}
+#folderPane small{margin-left:auto}
+#folderPane [aria-current]{color:var(--tint);font-weight:600;background:var(--accent);margin-bottom:6px}
+#folderPane .siblings{margin-top:8px;padding-top:8px;border-top:1px solid var(--border)}
+#folderPane .siblings button{color:var(--muted)}
+#folderPane .selected{padding-left:42px}
+#folderPane .check{top:calc(50% - 12px)}
+#folderPane .check svg{color:white}
+#folderPane [data-action=more-folders]{justify-content:center;color:var(--tint)}
+.selecting #folderPane{padding-bottom:150px}
+@media(max-width:767px){#folderPane{padding-top:18px;max-height:calc(100dvh - 72px)}}
+
+/* The hinge plus a touch-safe gutter separates the panes. */
+.book #libraryMain.split{
+  max-width:none;width:100%;padding:0 16px;column-gap:calc(var(--crease-end) - var(--crease-start) + 32px);
+  grid-template-columns:calc(var(--crease-start) - 32px) minmax(0,1fr)
+}
+.book #folderPane{padding-right:4px;border:0}
+.book #libraryMain:not(.split),.book #settingsPage .wrap,.book #library .toolbar{
+  width:calc(var(--safe-width) - 24px);max-width:none;margin-left:calc(var(--fold-left) + 12px)
+}
+.book #shade{left:var(--fold-left);right:var(--fold-right)}
+.book #shade #panel{max-width:calc(var(--safe-width) - 18px)}
+.book #selectionBar,.book #toast{
+  left:calc(var(--fold-left) + var(--safe-width)/2);max-width:var(--safe-width)
+}
+.book #library main,.book #settingsPage .settingsBody{padding-bottom:108px}
+.book #library .toolbar{min-height:64px;height:auto;gap:0}
+.book #home,.large-type #home{font-size:0;gap:0}
+.book .actions .primary span,.book .actions .divider{display:none}
+.book .actions .primary{padding:0}
+.book nav{
+  position:fixed;z-index:100;left:var(--fold-left);width:var(--safe-width);bottom:0;gap:0;
+  border-top:1px solid var(--border);background:var(--bg);height:auto;min-height:64px
+}
+.book nav button{flex:1;flex-direction:column;gap:3px;font-size:12px;min-height:64px}
+.book nav [aria-pressed=true]:after{display:none}
+.book .selecting nav{visibility:hidden}
+.book #folderPane{max-height:calc(100dvh - 72px)}
+.book .selecting main{padding-bottom:186px}
+
+/* Keep the visual icon small while giving the entire button a 48dp target. */
+#library header button,#searchBox button,#heading button,#selectionBar button,
+#settingsPage button,#settingsGestures select,#panel button,#panel input:not([type=checkbox]),
+#panel select,#library .empty button,#search{min-height:48px;min-width:48px}
+#search{min-width:0}
+#settingsPage .setting{min-height:56px;overflow-wrap:anywhere}
+#library .tools button,#heading>button{flex-shrink:0}
+#heading h2{min-width:0}
+#heading{flex-wrap:wrap}
+#heading .tools{margin-right:0}
+#library .toolbar{gap:clamp(0px,2vw,36px)}
+#library nav{gap:clamp(8px,2vw,36px)}
+#library nav button{min-width:48px}
+#home{white-space:nowrap}
+@media(max-width:1060px){
+  #library .actions .primary span,#library .actions .divider{display:none}
+  #library .actions .primary{padding:0}
+  #library nav{gap:6px}
+}
+@media(max-width:767px){
+  #library .toolbar,#library nav{gap:0}
+  #library .actions .primary{margin-left:2px}
+  #heading .tools{margin-right:-6px}
+}
+@media(max-width:338px){
+  #home{font-size:0;gap:0}
+}
+@container library (max-width:410px){
+  #heading{gap:4px}
+  #heading h2{max-width:calc(100% - 96px);font-size:19px}
+}
+@container library (max-width:315px){
+  #heading .tools button:first-child{font-size:0;gap:0;padding:0}
+  #heading .tools button:first-child svg:first-child{display:block;width:20px}
+  #heading .tools button:first-child svg:last-child{width:13px}
+  #heading .divider{margin:0 2px}
+}
+@container library (max-width:305px){
+  #heading .tools{margin-left:auto}
+  #heading .divider{display:none}
+}
+@media(min-width:768px){
+  .large-type #library .toolbar{height:auto;min-height:72px;flex-wrap:wrap;gap:4px}
+  .large-type #library nav{width:100%;order:3;flex-wrap:wrap}
+  .large-type #library nav button{flex:1}
+}
+.large-type #heading .tools{flex-wrap:wrap}
+.large-type #settingsPage .setting>small{white-space:normal;overflow-wrap:anywhere;max-width:48%}
+.large-type .setting{gap:8px}
+.large-type .setting label,.large-type #settingsGestures label{flex-wrap:wrap}
+.large-type #settingsGestures select{max-width:100%}
+.large-type .confirm,.large-type .selectionSummary,.large-type .selectionActions,.large-type .queueModes{flex-wrap:wrap;gap:4px}
+.large-type #library nav{height:auto;min-height:68px}
+.large-type #library nav button{overflow-wrap:anywhere;gap:3px}
+.large-type #selectionBar button{overflow-wrap:anywhere;min-height:52px}
+.large-type .setting span,.large-type #panel,.large-type #heading{overflow-wrap:anywhere}
+.large-type #settingsPage .toolbar{min-height:68px;height:auto}
+#panel{overflow-wrap:anywhere}
+#panel p{white-space:pre-wrap}
+#panel h3{min-width:0}
+#panel .dialogTitle button{flex:none}
+#panel .confirm{flex-wrap:wrap}
+#panel .confirm button{padding:4px 12px}
+#panel .newPlaylist input{min-width:0}
+#library .selectionActions{flex-wrap:wrap}
+#selectionBar{max-height:65vh;overflow-y:auto}
+#library .selectionActions button{min-height:60px;overflow-wrap:anywhere}
+/* A translated pressed card would also shift its saved scroll anchor. */
+#libraryMain .entry:active{transform:none;opacity:.85}

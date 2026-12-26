@@ -1,7 +1,7 @@
 'use strict';
 let libraryScroll=0, section='root';
 loadFolderOptions();
-const themeIcons=['Monitor','Sun','Moon'];
+const themeIcons=['Monitor','Sun','Moon','Monitor'];
 const hideDelays=[2,3,5,10,0];
 const hideDelay=()=>hideDelays.includes(prefs.hideDelay)?prefs.hideDelay:3;
 const delayLabel=seconds=>seconds?seconds+'초':'계속 표시';
@@ -45,6 +45,7 @@ function refreshSettings() {
   $('[data-action=choose-theme] svg').outerHTML=icon(themeIcons[theme]);
   $('#backgroundAudio').checked=!!prefs.backgroundAudio;
   $('#resumeAfterInterruption').checked=prefs.resumeAfterInterruption===true;
+  $('#showBanner').checked=prefs.showBanner!==false;
   $('#autoResume').checked=!!prefs.autoResume;
   $('#autoNext').checked=prefs.autoNext!==false;
   $('#nomedia').checked=prefs.nomedia!==false;
@@ -72,6 +73,11 @@ function saveSettings(filterChanged=false) {
 for(const key of ['nomedia','showHidden','backgroundAudio','autoResume','autoNext','resumeAfterInterruption']) {
   $('#'+key).onchange=e=>{prefs[key]=e.target.checked;saveSettings(key==='nomedia'||key==='showHidden')};
 }
+$('#showBanner').onchange=e=>{
+  prefs.showBanner=e.target.checked;
+  writeLocal('preferences',prefs);
+  renderHero();
+};
 function chooseDelay() {
   dialog('조작 버튼 자동 숨김',`<div class="themes delays">${hideDelays.map(seconds=>
     `<button data-action="delay" data-i="${seconds}" aria-pressed="${seconds===hideDelay()}">${delayLabel(seconds)}${seconds===hideDelay()?icon('Check',20):''}</button>`
@@ -101,6 +107,7 @@ function settingsSection(next) {
 function openSettings() {
   $('#toast').hidden=true;
   libraryScroll=window.scrollY;
+  rememberPlaybackView();
   $('#library').hidden=true;
   $('#settingsPage').hidden=false;
   settingsSection('root');
@@ -110,7 +117,7 @@ function closeSettings() {
   $('#settingsPage').hidden=true;
   $('#library').hidden=false;
   window.scrollTo(0,libraryScroll);
-  restoreFolder();
+  render();
   $('[data-action=settings]').focus({preventScroll:true});
 }
 function confirmSettings(option) {
@@ -186,10 +193,22 @@ function selectEntry(entry) {
   }
   syncSelection();
 }
+function selectingBranches() {
+  return paneGroups.length>0 && selected.size>0 && [...selected.values()].every(Boolean);
+}
+function allSelected() {
+  if(selectingBranches())return selected.size===paneGroups.length;
+  return selected.size===displayedGroups.length+visibleFiles.length &&
+    (pane.hidden || ![...selected.values()].some(Boolean));
+}
 function selectAll() {
-  if(selected.size===displayedGroups.length+visibleFiles.length)return selectEntry(null);
-  for(const g of displayedGroups)selected.set(g.path,true);
-  for(const v of visibleFiles)selected.set(v.id,false);
+  if(allSelected())return selectEntry(null);
+  // The same files may be represented in both panes. Select all in the pane
+  // the user is working in without stacking duplicate file and folder keys.
+  const branches=selectingBranches();
+  selected.clear();
+  for(const g of branches?paneGroups:displayedGroups)selected.set(g.path,true);
+  if(!branches)for(const v of visibleFiles)selected.set(v.id,false);
   syncSelection();
 }
 function selection() {
@@ -218,9 +237,10 @@ function selection() {
 function syncSelection() {
   if(selected.size) {
     const keys=new Set(orderedKeys());
+    for(const group of paneGroups)keys.add(group.path);
     for(const key of selected.keys())if(!keys.has(key))selected.delete(key);
   }
-  for(const entry of itemsBox.querySelectorAll(selected.size?'.entry':'.entry.selected')) {
+  for(const entry of $('#libraryMain').querySelectorAll(selected.size?'.entry':'.entry.selected')) {
     const active=selected.has(keyOf(entry));
     if(entry.classList.contains('selected')===active)continue;
     entry.classList.toggle('selected',active);
@@ -237,7 +257,7 @@ function syncSelection() {
   if(!selected.size)return;
   const {summary,files,foldersOnly,directOnly}=selection();
   bar.querySelector('strong').textContent=summary;
-  bar.querySelector('[data-action=select-all]').textContent=selected.size===displayedGroups.length+visibleFiles.length?'전체 해제':'전체 선택';
+  bar.querySelector('[data-action=select-all]').textContent=allSelected()?'전체 해제':'전체 선택';
   bar.querySelector('[data-action=selection-more]').hidden=selected.size>1 && !foldersOnly && !directOnly;
   bar.querySelector('[data-action=share]').hidden=!android && (!navigator.share || files.some(v=>!v.file));
 }
@@ -266,7 +286,7 @@ function longPress(entry) {
 document.addEventListener('pointerdown',e=>{
   cancelHold();
   suppressClick=false;
-  const entry=e.target.closest('#items .entry');
+  const entry=e.target.closest('#libraryMain .entry');
   if(!entry || !e.isPrimary || e.button!==0)return;
   hold={x:e.clientX,y:e.clientY,id:e.pointerId,timer:setTimeout(()=>longPress(entry),500)};
 },true);
@@ -275,11 +295,11 @@ document.addEventListener('pointermove',e=>{
 });
 for(const event of ['pointerup','pointercancel','scroll'])window.addEventListener(event,cancelHold,true);
 window.addEventListener('blur',cancelHold);
-itemsBox.addEventListener('contextmenu',e=>{
+$('#libraryMain').addEventListener('contextmenu',e=>{
   const entry=e.target.closest('.entry');
   if(entry){e.preventDefault(); longPress(entry)}
 });
-itemsBox.addEventListener('click',e=>{
+$('#libraryMain').addEventListener('click',e=>{
   if(suppressClick && e.detail) {
     e.preventDefault();e.stopPropagation();suppressClick=false;
   }

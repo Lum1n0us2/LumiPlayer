@@ -12,6 +12,155 @@ const pointers=new Map();
 let pinch=null;
 $('#captions').hidden=!android;
 $('#playOptions').hidden=false;
+
+// The original buttons keep their native actions, focus semantics and state when moved.
+const playerLabels={
+  'previous-video':'이전 영상','next-video':'다음 영상',lock:'터치 잠금',mute:'음소거',
+  speed:'재생 속도',options:'재생 옵션',fullscreen:'전체 화면',pip:'화면 속 화면 (PiP)',
+  captions:'자막 및 오디오',aspect:'화면 비율',rotation:'화면 회전 잠금',heart:'즐겨찾기'
+};
+const shortcutLimit=4;
+const shortcuts=new Map();
+for(const key of Object.keys(playerLabels)) {
+  const control=$('#controls [data-action="'+key+'"]');
+  if(key==='captions' && !android)continue;
+  const home=document.createComment(key);
+  control.before(home);
+  control.dataset.shortcut=key;
+  shortcuts.set(key,{control,home});
+}
+
+function playerSelection() {
+  if(!Array.isArray(prefs.playerShortcuts))return null;
+  return [...new Set(prefs.playerShortcuts)].filter(key=>shortcuts.has(key)).slice(0,shortcutLimit);
+}
+function refreshLayoutSummary() {
+  const selection=playerSelection();
+  $('#layoutSummary').textContent=selection===null?'기본 배치':
+    selection.length?selection.map(key=>playerLabels[key]).join(' · '):'더보기로 모으기';
+}
+function resetPlayerLayout() {
+  delete prefs.playerShortcuts;
+  writeLocal('preferences',prefs);
+  refreshLayoutSummary();
+  if(current)layoutPlayer();
+}
+
+function chooseShortcuts() {
+  const draft=playerSelection()||[];
+  const choices=Array.from(shortcuts.keys(),key=>
+    `<button data-choice-key="${key}"><i aria-hidden="true"></i><span>${playerLabels[key]}</span></button>`).join('');
+  dialog('재생 버튼 배치',`<div id="shortcutPicker">
+    <p>선택한 순서대로 재생 버튼 양쪽에 최대 4개를 놓습니다. 나머지는 더보기에서 열 수 있습니다.</p>
+    <div class="shortcutChoices">${choices}</div>
+    <div class="layoutConfirm"><button id="defaultPlayerLayout">기본 배치</button>
+      <button id="savePlayerLayout" class="primary">적용</button></div></div>`);
+  $('#panel').setAttribute('aria-label','재생 버튼 배치');
+  const items=$('#shortcutPicker').querySelectorAll('[data-choice-key]');
+  function updateChoices() {
+    for(const b of items) {
+      const key=b.dataset.choiceKey;
+      const slot=draft.indexOf(key)+1;
+      b.querySelector('i').textContent=slot||'';
+      b.setAttribute('aria-pressed',String(slot>0));
+      b.setAttribute('aria-label',playerLabels[key]+(slot?' · '+slot+'번째':''));
+      b.disabled=!slot && draft.length>=shortcutLimit;
+    }
+  }
+  for(const b of items)b.onclick=()=>{
+    const key=b.dataset.choiceKey;
+    if(draft.includes(key))draft.splice(draft.indexOf(key),1);
+    else if(draft.length<shortcutLimit)draft.push(key);
+    updateChoices();
+  };
+  updateChoices();
+  $('#defaultPlayerLayout').onclick=()=>{resetPlayerLayout();hidePanel()};
+  $('#savePlayerLayout').onclick=()=>{
+    prefs.playerShortcuts=draft;
+    writeLocal('preferences',prefs);
+    refreshLayoutSummary();
+    hidePanel();
+  };
+}
+$('#editPlayerLayout').onclick=chooseShortcuts;
+refreshLayoutSummary();
+new MutationObserver(refreshLayoutSummary).observe($('#settingsGestures'),{attributes:true,attributeFilter:['hidden']});
+
+const exploring=()=>document.documentElement.classList.contains('touch-exploration');
+function layoutPlayer() {
+  if(!current || touchLocked || !controls.clientWidth)return;
+  const width=controls.clientWidth, height=controls.clientHeight;
+  const scale=parseFloat(getComputedStyle(controls).getPropertyValue('--text-scale'))||1;
+  const landscape=width>=480 && width>height;
+  // Preserve the familiar controls at their original sizes. Fall back to the
+  // same compact bar as custom layouts when enlarged controls no longer fit.
+  let keys=playerSelection();
+  if(keys===null && (width<304 || height<262 || (scale>1.1 && width<760)
+      || (!landscape && width<364 && current.duration>=3600))) {
+    keys=['previous-video','next-video','lock','options'];
+  }
+  const compact=keys!==null;
+  const slotWidth=keys?.includes('speed')?Math.max(54,Math.ceil(42*scale)):48;
+  const perSide=Math.max(0,Math.min(2,Math.floor((width-80)/(2*slotWidth))));
+  const shown=compact?keys.filter(key=>!shortcuts.get(key).control.hidden).slice(0,2*perSide):[];
+  const key=compact?'bar:'+shown.join(','):'default';
+  controls.toggleAttribute('data-short',height<202);
+  controls.toggleAttribute('data-tiny',height<158);
+  controls.toggleAttribute('data-small',width<Math.max(260,230*scale));
+  if(controls.dataset.layout===key)return;
+  controls.dataset.layout=key;
+  controls.toggleAttribute('data-custom',compact);
+  $('#playerMore').hidden=!compact;
+  const focused=document.activeElement;
+  for(const [action,{control,home}] of shortcuts) {
+    const pinned=shown.includes(action);
+    control.toggleAttribute('data-pinned',pinned);
+    if(!pinned && control.previousSibling!==home)home.after(control);
+  }
+  // Keep the two transport directions on their intuitive sides in narrow defaults.
+  if(!playerSelection() && shown.length===4)shown.splice(0,4,'lock','previous-video','next-video','options');
+  shown.forEach((action,i)=>{
+    const side=i<Math.ceil(shown.length/2)?'#quickStart':'#quickEnd';
+    $(side).append(shortcuts.get(action).control);
+  });
+  if(focused?.dataset?.shortcut) {
+    (focused.offsetWidth?focused:$('#playerMore')).focus({preventScroll:true});
+  }
+}
+
+function playerOverflow() {
+  clearTimeout(timer);
+  if(document.fullscreenElement===player)player.append($('#shade'));
+  const choices=[];
+  for(const [key,{control}] of shortcuts) {
+    if(control.hidden || control.hasAttribute('data-pinned'))continue;
+    const pressed=control.getAttribute('aria-pressed');
+    const label=control.getAttribute('aria-label')||playerLabels[key];
+    choices.push(`<button data-player-command="${key}" ${control.disabled?'disabled':''}
+      ${pressed===null?'':'aria-pressed="'+pressed+'"'}>${control.querySelector('svg')?.outerHTML||icon('Gauge')}
+      <span>${escapeHtml(label)}</span>${pressed==='true'?icon('Check',18):''}</button>`);
+  }
+  dialog('재생 버튼 더보기',`<div class="playerCommands">${choices.join('')}</div>`);
+  $('#panel').setAttribute('aria-label','재생 버튼 더보기');
+  for(const b of $('#panel').querySelectorAll('[data-player-command]'))b.onclick=()=>{
+    hidePanel();
+    playerAction(b.dataset.playerCommand);
+  };
+}
+new ResizeObserver(layoutPlayer).observe(controls);
+window.addEventListener('windowenvironment',layoutPlayer);
+new MutationObserver(()=>{
+  if(!current)return;
+  layoutPlayer();
+  if(touchLocked)showUnlock();else reveal();
+}).observe(document.documentElement,{attributes:true,attributeFilter:['class','style']});
+new MutationObserver(()=>{
+  if(current && $('#shade').hidden && $('#panel .playerCommands'))reveal();
+}).observe($('#shade'),{attributes:true,attributeFilter:['hidden']});
+controls.addEventListener('focusin',e=>{
+  if(e.target.matches(':focus-visible'))reveal();
+});
+
 // The native subtitle layer stays above the video and below these transparent controls.
 function captionInset() {
   if(!current || !android?.inset || !player.clientHeight)return;
@@ -43,12 +192,17 @@ function reveal() {
   controls.classList.remove('off');
   clearTimeout(timer);
   const delay=hideDelay();
-  if(!paused && !dragging && delay)timer=setTimeout(()=>controls.classList.add('off'),delay*1000);
+  if(!paused && !dragging && delay && !exploring())timer=setTimeout(()=>{
+    if(!exploring() && !controls.querySelector(':focus-visible') && $('#shade').hidden)
+      controls.classList.add('off');
+  },delay*1000);
 }
 function showUnlock() {
   clearTimeout(unlockTimer);
   unlock.hidden=false;
-  unlockTimer=setTimeout(()=>unlock.hidden=true,3000);
+  if(!exploring())unlockTimer=setTimeout(()=>{
+    if(!exploring() && !unlock.matches(':focus-visible'))unlock.hidden=true;
+  },3000);
 }
 function touchLockChanged(id,locked) {
   if(current?.id!==id || touchLocked===locked)return;
@@ -57,7 +211,16 @@ function touchLockChanged(id,locked) {
   clearTimeout(unlockTimer);
   controls.hidden=touchLocked=locked;
   unlock.hidden=true;
-  if(locked)showUnlock();else reveal();
+  $('#touchLock').setAttribute('aria-pressed',String(locked));
+  if(locked) {
+    showUnlock();
+    if(exploring())unlock.focus({preventScroll:true});
+  } else {
+    layoutPlayer();
+    reveal();
+    const lock=$('#touchLock');
+    if(exploring())(lock.offsetWidth?lock:$('#playerMore')).focus({preventScroll:true});
+  }
 }
 function setTouchLock(locked) {
   touchLockChanged(current.id,locked);
@@ -114,22 +277,29 @@ function endHold(){
 function syncButtons() {
   $('#toggle').innerHTML=icon(paused?'Play':'Pause',28,true);
   $('#toggle').ariaLabel=paused?'재생':'일시 정지';
+  $('#playState').textContent=paused?'일시 정지됨':'재생 중';
   if(!android){
     $('[data-action=previous-video]').disabled=index<=0 && !playedQueue.length;
     $('[data-action=next-video]').disabled=index>=playlist.length-1 && !repeatQueue;
   }
   $('#mute').innerHTML=icon(muted?'VolumeX':'Volume2');
   $('#mute').ariaLabel=muted?'음소거 해제':'음소거';
+  $('#mute').setAttribute('aria-pressed',String(muted));
   $('#speed').textContent=speed+'×';
+  $('#speed').setAttribute('aria-label','재생 속도 '+speed+'배');
   $('#expand').innerHTML=icon(full?'Minimize':'Maximize');
   $('#expand').ariaLabel=full?'전체 화면 종료':'전체 화면';
   $('#expand').setAttribute('aria-pressed',String(full));
   $('.top [data-action=exit]').ariaLabel=full?'전체 화면 종료':'목록으로 돌아가기';
-  $('.top [data-action=heart]').hidden=temporary(current.id);
-  $('.top [data-action=heart]').innerHTML=icon('Heart',22,current.favorite);
+  const heart=shortcuts.get('heart').control;
+  heart.hidden=temporary(current.id);
+  heart.innerHTML=icon('Heart',22,current.favorite);
+  heart.setAttribute('aria-pressed',String(!!current.favorite));
+  layoutPlayer();
 }
 function updateClock(seconds) {
   $('#clock').textContent=time(seconds)+' / '+time(current.duration);
+  seek.setAttribute('aria-valuetext',time(seconds)+' / '+time(current.duration));
   seek.max=current.duration||1;
   seek.value=seconds;
   seek.style.setProperty('--played',(+seek.value/+seek.max*100)+'%');
@@ -147,7 +317,10 @@ function checkpoint(newStart=false) {
 function tick(position,duration,stopped,ended=false,id) {
   if(!current || (id && id!==current.id))return;
   if(stopped && boosting)endHold();
-  if(duration>0 && isFinite(duration)) current.duration=duration;
+  if(duration>0 && isFinite(duration) && duration!==current.duration) {
+    current.duration=duration;
+    layoutPlayer();
+  }
   playhead=position;
   if(!dragging)updateClock(ended?duration:position);
   if(android && !serviceHistory) {
@@ -198,7 +371,10 @@ function displayTrack(v,position) {
   cancelGesture();
   $('#toast').hidden=true;
   if(current)checkpoint();
-  else full=rotationLocked=false;
+  else {
+    full=rotationLocked=false;
+    rememberPlaybackView();
+  }
   clearInterval(checkpointTimer);
   trackSerial++;
   started=completed=false;
@@ -218,6 +394,7 @@ function displayTrack(v,position) {
   openDisplay(v.id);
   $('.top b').textContent=v.name;
   updateClock(playhead);syncButtons();reveal();
+  if(exploring() && !touchLocked)$('#toggle').focus({preventScroll:true});
 }
 function setBrowserRate(rate) {
   const before=video.playbackRate;
@@ -311,6 +488,7 @@ function playerAction(action) {
   if(!current)return;
   if(action==='unlock')return setTouchLock(false);
   if(touchLocked)return;
+  if(action==='player-more')return playerOverflow();
   if(action==='lock')return setTouchLock(true);
   if(action==='exit')return back();
   if(action==='previous-video' || action==='next-video') {
@@ -466,7 +644,7 @@ function singleTap(x) {
   if(!current || touchLocked)return;
   const side=x/player.clientWidth;
   if(side<1/3 || side>2/3)runGesture(controlSettings().tapAction,x);
-  else if(controls.classList.contains('off'))reveal();
+  else if(exploring() || controls.classList.contains('off'))reveal();
   else controls.classList.add('off');
 }
 function tap(x,y) {
@@ -593,6 +771,7 @@ document.addEventListener('fullscreenchange',()=>{
 window.addEventListener('resize',()=>{
   if(!current)return;
   cancelGesture();
+  layoutPlayer();
   browserFrame.render();
 });
 video.addEventListener('loadedmetadata',()=>browserFrame.render());
@@ -639,7 +818,7 @@ document.onkeydown=e=>{
   if(e.key==='Escape')return back();
   if(!$('#shade').hidden)return;
   if(touchLocked){
-    if(!e.target.closest('#unlock')){showUnlock();e.preventDefault()}
+    if(!e.target.closest('#unlock')){showUnlock();unlock.focus({preventScroll:true});e.preventDefault()}
     return;
   }
   if(current && !e.target.closest('input,button')){

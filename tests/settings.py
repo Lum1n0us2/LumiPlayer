@@ -65,7 +65,7 @@ with sync_playwright() as p:
     expect(loc("#settingsGeneral .setting").first).to_contain_text("테마")
     click("choose-theme")
     expect(loc("#panel")).to_be_visible()
-    expect(loc(".themes button")).to_have_text(["시스템 설정", "라이트", "다크"])
+    expect(loc(".themes button")).to_have_text(["시스템 설정", "라이트", "다크", "OLED 블랙"])
     back()
     expect(loc("#settingsGeneral")).to_be_visible()
     expect(loc("#currentTheme")).to_have_text("시스템 설정")
@@ -79,9 +79,9 @@ with sync_playwright() as p:
     expect(loc("#settingsPage h2")).to_have_text("목록")
     expect(loc("#nomedia")).to_be_checked()
     expect(loc("#showHidden")).not_to_be_checked()
-    expect(loc("#settingsCatalog > *")).to_have_count(7)
+    expect(loc("#settingsCatalog > *")).to_have_count(9)
     assert loc("#settingsCatalog input").evaluate_all("inputs=>inputs.map(i=>i.id)") == [
-        "nomedia", "showHidden", "autoResume", "autoNext", "backgroundAudio", "resumeAfterInterruption"
+        "nomedia", "showHidden", "showBanner", "autoResume", "autoNext", "backgroundAudio", "resumeAfterInterruption"
     ]
     expect(loc("#backgroundAudio")).not_to_be_checked()
     expect(loc("#resumeAfterInterruption")).not_to_be_checked()

@@ -51,7 +51,7 @@ import static kr.lumi.player.LibrarySelection.key;
 @android.annotation.SuppressLint("ViewConstructor") // Created in code with the active library.
 final class BasicLibrary extends LinearLayout {
     private int ink=0xff1a1a1a,muted=0xff616773,accent=0xff0066ff;
-    private static final String[] THEMES={"시스템 설정","라이트","다크"};
+    private static final String[] THEMES={"시스템 설정","라이트","다크","OLED 블랙"};
     private static final int ROOT=0,GENERAL=1,CATALOG=2,CONTROLS=3;
     private static final String[] PAGES={"설정","일반","목록","재생 및 제스처"};
     private final MainActivity owner;
@@ -113,9 +113,9 @@ final class BasicLibrary extends LinearLayout {
         logo.setImageResource(R.drawable.launcher);
         header.addView(logo,dp(38),dp(38));
         header.addView(text("LumiPlayer",21,ink,true),new LayoutParams(0,-2,1));
-        header.addView(link("열기",pick),dp(44),dp(48));
+        header.addView(link("열기",pick),dp(48),dp(48));
         header.addView(link("새로고침",refresh),dp(68),dp(48));
-        header.addView(link("설정",()->showSettings(true)),dp(44),dp(48));
+        header.addView(link("설정",()->showSettings(true)),dp(48),dp(48));
         content.addView(header,-1,dp(48));
         selectionHeader=new LinearLayout(owner);
         selectionHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -489,7 +489,7 @@ final class BasicLibrary extends LinearLayout {
             owner.thumbnailInfo(false);
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 1.0.5 (v19)",null,null);
+            addSetting("버전 기록","LumiPlayer 1.0.6 (v20)",null,null);
         } else if(level==CONTROLS) {
             controlSettings();
         } else {
@@ -632,7 +632,7 @@ final class BasicLibrary extends LinearLayout {
         ink=dark?0xfffafafa:0xff1a1a1a;
         muted=dark?0xffa8aeb8:0xff616773;
         accent=dark?0xff72abff:0xff0066ff;
-        setBackgroundColor(dark?0xff191a1c:Color.WHITE);
+        setBackgroundColor(options.getInt("theme",0)==3?Color.BLACK:dark?0xff191a1c:Color.WHITE);
         recolor(content,oldInk,oldMuted,oldAccent);
         search.setTextColor(ink);
         search.setHintTextColor(muted);
@@ -803,7 +803,7 @@ final class BasicLibrary extends LinearLayout {
         GradientDrawable bg=new GradientDrawable();
         bg.setCornerRadius(dp(6));bg.setColor(0xff0066ff);
         t.setBackground(bg);t.setGravity(Gravity.CENTER);
-        t.setMinHeight(dp(42));t.setPadding(dp(14),0,dp(14),0);
+        t.setMinHeight(dp(48));t.setPadding(dp(14),0,dp(14),0);
         t.setOnClickListener(v->onClick.run());
         return t;
     }
@@ -851,9 +851,11 @@ final class BasicLibrary extends LinearLayout {
             else {
                 String info=seconds>0?getResources().getString(R.string.folder_duration,
                         folder,seconds/60,seconds%60):folder;
-                if(sort==5) {
-                    int state=PlaybackHistory.status(options,id);
-                    String status=state==PlaybackHistory.COMPLETE?"완료":state==PlaybackHistory.IN_PROGRESS?"시청 중":"미재생";
+                int state=PlaybackHistory.status(options,id);
+                boolean fresh=state==PlaybackHistory.UNPLAYED && options.getLong("seen:"+id,0)==0;
+                if(sort==5 || fresh || state==PlaybackHistory.COMPLETE) {
+                    String status=state==PlaybackHistory.COMPLETE?"✓ 시청 완료":fresh?"● 새 영상":
+                            state==PlaybackHistory.IN_PROGRESS?"시청 중":"미재생";
                     info=info.isEmpty()?status:status+" · "+info;
                 }
                 detail.setText(info);

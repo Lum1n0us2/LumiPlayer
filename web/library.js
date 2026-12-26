@@ -5,7 +5,7 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g,c => '&#'+c.charCod
 const icon = (name,size=22,solid=false) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${solid?'currentColor':'none'}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
 const button = (action,label,symbol,cls='',extra='') => `<button data-action="${action}" class="${cls}" aria-label="${label}" title="${label}" ${extra}>${icon(symbol,21)}</button>`;
 const tabs = [['폴더','Folder'], ['동영상','SquarePlay'], ['즐겨찾기','Heart']];
-const themeNames = ['시스템 설정','라이트','다크'];
+const themeNames = ['시스템 설정','라이트','다크','OLED 블랙'];
 const pad = n => String(n).padStart(2,'0');
 function time(sec) {
   const s=Math.floor(sec||0);
@@ -49,7 +49,7 @@ function writeLocal(key,data) {
 }
 const prefs=readLocal('preferences');
 if(android?.readSettings)Object.assign(prefs,JSON.parse(android.readSettings()));
-if(![0,1,2].includes(prefs.theme))delete prefs.theme;
+if(![0,1,2,3].includes(prefs.theme))delete prefs.theme;
 for(const key of ['folderSort','display','videoModes','speeds'])if(!record(prefs[key]))delete prefs[key];
 function validOrder(order) {
   return record(order) && Number.isInteger(order.sort) && order.sort>=0 && order.sort<sorts.length;
@@ -92,7 +92,8 @@ function loadHistory() {
     // Only drop old progress once the service has persisted it. Keep favorites here.
     if(migrated) {
       for(const id of Object.keys(legacy)) {
-        if(state[id].favorite)state[id]={favorite:true};
+        const {favorite,bannerDismissedAt}=state[id];
+        if(favorite || bannerDismissedAt!==undefined)state[id]={favorite,bannerDismissedAt};
         else delete state[id];
       }
       writeLocal('video-state',state);
@@ -110,18 +111,19 @@ function nativeHistory(id,position,seen,status) {
 }
 function save(v) {
   if(temporary(v.id))return;
-  if(serviceHistory) {
-    // The native service alone checkpoints playback, including during background audio.
-    const item=state[v.id]??={};
-    item.favorite=v.favorite;
-  } else state[v.id]={favorite:v.favorite,...historyEntry(v)};
+  const item=state[v.id]??={};
+  item.favorite=v.favorite;
+  // The native service alone checkpoints playback, including during background audio.
+  if(!serviceHistory)Object.assign(item,historyEntry(v));
   writeLocal('video-state',state);
 }
 function applyTheme() {
-  const dark=prefs.theme===2 || (!prefs.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  const oled=prefs.theme===3;
+  const dark=oled || prefs.theme===2 || (!prefs.theme && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.classList.toggle('dark',dark);
-  $('meta[name=theme-color]').content=dark?'#191a1c':'#ffffff';
-  if(android) android.theme(dark);
+  document.documentElement.classList.toggle('oled',oled);
+  $('meta[name=theme-color]').content=oled?'#000000':dark?'#191a1c':'#ffffff';
+  if(android) android.theme(dark,oled);
 }
 matchMedia('(prefers-color-scheme: dark)').addListener(applyTheme);
 applyTheme();
@@ -143,9 +145,9 @@ function checkFolder() {
 }
 function renderHero() {
   const el=$('#banner');
-  if(tab===2 || folder || !$('#searchBox').hidden){el.innerHTML='';return}
+  if(prefs.showBanner===false || tab===2 || folder || !$('#searchBox').hidden){el.innerHTML='';return}
   const recent=[];
-  for(const v of videos)if(resumePosition(v)>0 && listed(v)) {
+  for(const v of videos)if(resumePosition(v)>0 && state[v.id]?.bannerDismissedAt!==v.seen && listed(v)) {
     if(recent.length===5 && v.seen<=recent[4].seen)continue;
     recent.push(v);
     recent.sort((a,b)=>b.seen-a.seen);
@@ -154,22 +156,98 @@ function renderHero() {
   if(!recent.length){el.innerHTML='';return}
   hero=(hero+recent.length)%recent.length;
   const v=recent[hero];
-  el.innerHTML=`<article id="hero">
+  el.innerHTML=`<article id="hero" aria-label="이어보기 ${hero+1} / ${recent.length}">
     <img alt="" src="${escapeHtml(v.thumb+(android?"&large=1":""))}" fetchpriority="high">
     <div class="heroContent">
-      <div class="eyebrow">${icon('History',18)}이어보기</div>
+      <div class="heroHead">
+        <div class="eyebrow">${icon('History',18)}이어보기</div>
+        <button data-action="recent" aria-label="최근 재생 전체 보기" aria-haspopup="dialog">전체 보기${icon('ChevronRight',16)}</button>
+        ${button('dismiss-banner','이 영상만 배너에서 빼기','X','','data-id="'+escapeHtml(v.id)+'"')}
+      </div>
       <h1>${title(v)}</h1>
       <div class="progress"><div><i style="width:${ratio(v)}%"></i></div>${time(v.position)} <span>/</span> ${time(v.duration)}</div>
-      <button class="primary" data-action="play" data-id="${v.id}">${icon('Play',18,true)}이어 재생</button>
+      <div class="heroFooter">
+        <button class="primary" data-action="play" data-id="${escapeHtml(v.id)}">${icon('Play',18,true)}이어 재생</button>
+        ${recent.length>1?`<div class="slides">
+          ${button('prev','이전 영상','ChevronLeft')}
+          <div>${recent.map((_,i)=>`<i class="${i===hero?'active':''}"></i>`).join('')}</div>
+          ${button('next','다음 영상','ChevronRight')}</div>`:''}
+      </div>
     </div>
-    ${recent.length>1?`<div class="slides">
-    ${button('prev','이전 영상','ChevronLeft')}
-    <div>${recent.map((_,i)=>`<i class="${i===hero?'active':''}"></i>`).join('')}</div>
-    ${button('next','다음 영상','ChevronRight')}</div>`:''}
   </article>`;
 }
+function dismissBanner(v) {
+  if(!v || !resumePosition(v))return;
+  // A canceled resume prompt is not a new viewing. Only a playback checkpoint
+  // changes the watch date, even when playback happens with the WebView closed.
+  (state[v.id]??={}).bannerDismissedAt=v.seen;
+  save(v);
+  renderHero();
+  ($('#hero .primary') || $('[data-action=settings]')).focus({preventScroll:true});
+  toast('배너에서 뺐습니다. 다시 재생하면 표시됩니다.');
+}
+
+function showRecent(index=0) {
+  const entries=videos.filter(v=>listed(v) && !temporary(v.id) && (v.seen || v.status!==UNPLAYED))
+    .sort((a,b)=>b.seen-a.seen);
+  const start=Math.floor(Math.min(index,Math.max(0,entries.length-1))/pageSize)*pageSize;
+  const rows=entries.slice(start,start+pageSize).map((v,i)=>{
+    const detail=v.status===COMPLETED?'시청 완료':resumePosition(v)?time(v.position)+'에서 이어보기':'다시 재생';
+    return `<li data-id="${escapeHtml(v.id)}">
+      <button data-action="recent-play">
+        <img alt="" loading="lazy" src="${escapeHtml(v.thumb)}">
+        <span>${escapeHtml(v.name)}<small>${[date(v.seen),detail].filter(Boolean).join(' · ')}</small></span>
+      </button>
+      ${button('forget',escapeHtml(v.name)+' 재생 기록 삭제','Trash2','','data-i="'+(start+i)+'"')}
+    </li>`;
+  }).join('');
+  const pages=entries.length<=pageSize?'':`<div class="recentPages">
+    <button data-action="recent" data-i="${start-pageSize}" ${start?'':'disabled'}>이전</button>
+    <span>${1+start/pageSize} / ${Math.ceil(entries.length/pageSize)}</span>
+    <button data-action="recent" data-i="${start+pageSize}" ${start+pageSize>=entries.length?'disabled':''}>다음</button>
+  </div>`;
+  dialog('최근 재생 전체 보기',rows?`<ol class="recentList">${rows}</ol>${pages}`:'<p>최근 재생한 영상이 없습니다.</p>');
+  $('#panel').setAttribute('aria-label','최근 재생 전체 보기');
+  if(index>start)$('#panel .recentList')?.children[Math.min(index,entries.length-1)-start]
+    ?.querySelector('button').focus();
+}
+function playRecent(v) {
+  if(!v || !listed(v))return;
+  if(!$('#settingsPage').hidden) {
+    section='root';
+    closeSettings();
+  }
+  playVideo(v,true);
+}
+function confirmForget(v,index) {
+  if(!v)return showRecent(index);
+  dialog('재생 기록을 삭제할까요?',`<p>${escapeHtml(v.name)}</p>
+    <p>이 영상의 재생 위치와 시청 기록을 지웁니다. 즐겨찾기와 북마크는 유지됩니다.</p>
+    <div class="confirm" data-id="${escapeHtml(v.id)}">
+      <button data-action="recent" data-i="${index}">취소</button>
+      <button class="primary" data-action="forget-confirm" data-i="${index}">기록 삭제</button>
+    </div>`);
+}
+function forgetRecent(v,index) {
+  if(!v || temporary(v.id))return showRecent(index);
+  if(serviceHistory && !android.clearHistory?.(v.id)) {
+    toast('재생 기록을 삭제하지 못했습니다.');
+    return showRecent(index);
+  }
+  serviceHistory?.delete(v.id);
+  Object.assign(v,historyEntry({}));
+  // Preview fixtures carry their own progress, so persist explicit empty values.
+  if(!serviceHistory)state[v.id]={favorite:v.favorite,...historyEntry(v)};
+  else if(v.favorite)state[v.id]={favorite:true};
+  else delete state[v.id];
+  const saved=writeLocal('video-state',state);
+  hero=0;
+  render();
+  showRecent(index);
+  if(saved)toast('재생 기록을 삭제했습니다.');
+}
 function card(v) {
-  return `<article data-id="${v.id}" class="card">
+  return `<article data-id="${escapeHtml(v.id)}" class="card">
     <button data-action="play" class="entry">
       ${display.thumb?`<div class="thumb">${icon('Film',32)}<img alt="" loading="lazy" src="${escapeHtml(v.thumb)}">
         ${display.length && display.overlay && v.duration?`<time>${time(v.duration)}</time>`:''}
@@ -177,7 +255,7 @@ function card(v) {
       </div>`:''}
       <div class="details"><strong>${display.extension?escapeHtml(v.name):title(v)}</strong><small>${metadata(v)}</small></div>
     </button>
-    ${button('more','더보기','EllipsisVertical','more')}
+    ${button('more',escapeHtml(v.name)+' 더보기','EllipsisVertical','more','aria-haspopup="dialog"')}
   </article>`;
 }
 function empty(symbol,message,action='',label='') {
@@ -210,6 +288,7 @@ const folderViews=new Map();
 let pendingView;
 const orderedKeys=()=>displayedGroups.map(g=>g.path).concat(visibleFiles.map(v=>v.id));
 function rememberFolder() {
+  if(!scrollY){folderViews.set(folder,{first:-1});return}
   const nodes=$('#items').querySelectorAll('[data-folder],[data-id]');
   const first=[...nodes].findIndex(el=>el.getBoundingClientRect().bottom>0);
   if(first<0)return;
@@ -227,13 +306,24 @@ function restoreFolder() {
   if(first<0 || !drawn)return window.scrollTo(0,0);
   const positions=new Map(orderedKeys().map((key,i)=>[key,i]));
   let target=positions.get(keys[first]);
+  if(target===undefined && keys.length===1) {
+    // A video visible in the right pane may be inside a folder in single-pane mode.
+    const path=byId(keys[0])?.path;
+    const group=path && displayedGroups.find(g=>prefs.flat?path===g.path:path.startsWith(g.path));
+    if(group)target=positions.get(group.path);
+    else if(!pane.hidden) {
+      const video=visibleFiles.find(v=>prefs.flat?v.path===keys[0]:v.path.startsWith(keys[0]));
+      if(video)target=positions.get(video.id);
+    }
+  }
   // Prefer the next surviving neighbor at equal distance. Indices alone drift after a rescan.
   for(let d=1;target===undefined && d<keys.length;d++)
     target=positions.get(keys[first+d]) ?? positions.get(keys[first-d]);
   target??=Math.min(first,positions.size-1);
   while(drawn<Math.min(target+pageSize,positions.size))loadMore();
   const node=$('#items').querySelectorAll('[data-folder],[data-id]')[target];
-  window.scrollBy(0,node.getBoundingClientRect().top-offset);
+  const bounds=node.getBoundingClientRect();
+  window.scrollBy(0,bounds.top-Math.max(1-bounds.height,Math.min(offset,innerHeight-48)));
 }
 function makeCard(html) {
   const template=document.createElement('template');
@@ -293,10 +383,10 @@ function render(refine=false) {
       && (tab!==2 || v.favorite) && (!query || matchName(v,query)));
   previousQuery=query;
   resultVideos=items;
-  const {groups,files}=browse(items);
+  const {groups,files}=arrangeLibrary(items,query);
   if(!narrow)files.sort(compare);
-  const label=query?'검색 결과':folder?escapeHtml(pathName(folder)):['폴더','모든 동영상','즐겨찾기'][tab];
-  $('#heading').innerHTML=`${folder?button('back','폴더 목록','ArrowLeft'):''}<h2>${label}</h2>
+  const label=query?'검색 결과':folder?escapeHtml(pathName(folder)):[pane.hidden?'폴더':'모든 동영상','모든 동영상','즐겨찾기'][tab];
+  $('#heading').innerHTML=`${folder && pane.hidden?button('back','폴더 목록','ArrowLeft'):''}<h2>${label}</h2>
   <b>${groups.length+files.length}</b>
   <div class="tools">
     <button data-action="sort" aria-label="보기 및 정렬" aria-haspopup="dialog">${icon('SlidersHorizontal',18)}${sorts[sort][0]}${icon(ascending?'ArrowUp':'ArrowDown',15)}</button>
@@ -306,6 +396,9 @@ function render(refine=false) {
   </div>`;
   const box=$('#items');
   box.className=(list?'list':'grid')+(display.thumb?'':' compact');
+  applyDensity(box);
+  $('[data-action=grid]').setAttribute('aria-pressed',!list);
+  $('[data-action=list]').setAttribute('aria-pressed',list);
   renderPage(box,groups,files,query);
   if(!items.length) {
     if(permission==='loading') box.innerHTML='<div class="loading"></div>'.repeat(4);
@@ -321,6 +414,7 @@ function render(refine=false) {
   }
   syncSelection();
   restoreFolder();
+  noteAnchor();
 }
 let libraryParts=[];
 function libraryPart(part,first) {
@@ -374,12 +468,14 @@ function panel(content,anchor) {
   shade.hidden=false;
   modal.removeAttribute('aria-label');
   modal.innerHTML=content;
+  modal.setAttribute('aria-label',modal.querySelector('h3')?.textContent || anchor?.getAttribute('aria-label') || '메뉴');
   modal.scrollTop=0;
   modal.style.cssText='';
   shade.className=anchor?'menu':'';
   if(anchor){
     const r=anchor.getBoundingClientRect();
-    modal.style.left=Math.max(12,Math.min(innerWidth-modal.offsetWidth-12,r.right-modal.offsetWidth))+'px';
+    const area=shade.getBoundingClientRect();
+    modal.style.left=Math.max(12,Math.min(area.width-modal.offsetWidth-12,r.right-area.left-modal.offsetWidth))+'px';
     modal.style.top=(r.bottom+modal.offsetHeight+12>innerHeight ? Math.max(10,r.top-modal.offsetHeight) : r.bottom+2)+'px';
   }
   modal.focus();
@@ -429,7 +525,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-action]');
   if(!b)return;
   const a=b.dataset.action, i=Number(b.dataset.i),v=byId(b.closest('[data-id]')?.dataset.id);
-  if(selected.size && !b.closest('#selectionBar,#panel') && a!=='more-items') {
+  if(selected.size && !b.closest('#selectionBar,#panel') && !['more-items','more-folders'].includes(a)) {
     if(b.matches('.entry')) return selectEntry(b);
     selectEntry(null);
   }
@@ -439,7 +535,9 @@ document.addEventListener('click',e=>{
     case 'tab': return navigate(i);
     case 'clear-cache': return confirmCache();
     case 'empty-cache': return android?.thumbnails(true);
+    case 'more-folders': drawBranches();syncSelection();return;
     case 'more-items': return loadMore();
+    case 'sibling': setFolder(b.dataset.path);render();window.scrollTo(0,0);return;
     case 'folder': rememberFolder(); setFolder(b.dataset.folder); render(); window.scrollTo(0,0); return;
     case 'back': return back();
     case 'search': $('#searchBox').hidden=false; $('#search').focus(); window.scrollTo(0,0); render(); return;
@@ -448,6 +546,11 @@ document.addEventListener('click',e=>{
     case 'grant': return android.grant();
     case 'refresh': return android.refresh();
     case 'prev': case 'next': hero+=a==='prev'?-1:1; return renderHero();
+    case 'dismiss-banner': return dismissBanner(v);
+    case 'recent': return showRecent(i||0);
+    case 'recent-play': return playRecent(v);
+    case 'forget': return confirmForget(v,i);
+    case 'forget-confirm': return forgetRecent(v,i);
     case 'play': return playVideo(v,!!b.closest('#hero'));
     case 'restart': return playVideo(v,true,0);
     case 'continue': return playVideo(v,true);
@@ -460,6 +563,8 @@ document.addEventListener('click',e=>{
     case 'choose-delay': return chooseDelay();
     case 'delay': prefs.hideDelay=i; return saveSettings();
     case 'theme': prefs.theme=i; applyTheme(); return saveSettings();
+    case 'reset-layout': return askLayoutReset();
+    case 'restore-layout': return restoreLayout();
     case 'clear': case 'reset': return confirmSettings(a);
     case 'confirm': return updateSettings(b.dataset.option);
     case 'excluded-folders': return excludedFolders();

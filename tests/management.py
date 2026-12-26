@@ -124,8 +124,8 @@ with sync_playwright() as p:
     expect(loc("#settingsPage")).to_be_visible()
     expect(loc("#settingsPage .setting:visible")).to_have_count(3)
     click("general")
-    expect(loc("#settingsGeneral .setting")).to_have_count(6)
-    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 1.0.5 (v19)")
+    expect(loc("#settingsGeneral .setting")).to_have_count(7)
+    expect(loc("#settingsGeneral .setting").last).to_contain_text("LumiPlayer 1.0.6 (v20)")
     assert loc("#settingsGeneral .setting").last.evaluate("el=>!el.matches('button,a')")
     click("choose-theme")
     loc('[data-action=theme]').nth(2).click()
@@ -148,7 +148,8 @@ with sync_playwright() as p:
     expect(loc("nav [aria-pressed=true]")).to_have_text("동영상")
     expect(loc("#items.grid .card")).to_have_count(5)
     page.reload()
-    expect(loc(".folder")).to_have_count(2)
+    expect(loc("#folderPane .branch")).to_have_count(2)
+    expect(loc("#items .card")).to_have_count(5)
     expect(loc("#hero")).to_have_count(0)
 
     # The packaged UI uses immutable library keys, not user-supplied file paths.
