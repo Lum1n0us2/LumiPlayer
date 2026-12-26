@@ -55,9 +55,23 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
     click("play")
     page.wait_for_function("document.querySelector('video').currentTime>=10")
+    assert page.evaluate("video.playbackRate") == 1.25
     click("exit")
     click("list")
     expect(locate("#items.list .entry")).to_have_count(1)
+    locate(".entry").click()
+    expect(locate("#panel")).to_contain_text("이어서 재생할까요?")
+    click("close")
+    expect(locate("#hero")).to_be_visible()
+    locate(".entry").click()
+    click("continue")
+    page.wait_for_function("video.currentTime>=10 && !video.paused")
+    click("exit")
+    locate(".entry").click()
+    click("restart")
+    page.wait_for_function("video.currentTime>0 && video.currentTime<3 && !video.paused")
+    assert page.evaluate("video.playbackRate") == 1.25
+    click("exit")
     click("grid")
     click("sort")
     locate('[data-choice=sort]').nth(2).click()

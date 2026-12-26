@@ -30,7 +30,18 @@ with sync_playwright() as p:
         window.Lumi={
           initialize(){libraryLoaded(rows,'full')}, theme(){},
           inset(id,fraction){window.captionMargin=fraction},
-          play(id,ms){calls.push(['play',id,ms]);tick(ms/1000,90,false,false,id)},
+          play(id,ms,order,resume){
+            window.order=JSON.parse(order);
+            window.resumeBanner=resume;
+            this.track(id,ms);
+          },
+          track(id,ms){
+            calls.push(['play',id,ms]);
+            nativeTrack(id,ms,false);
+            const i=order.indexOf(id);
+            nativeOptions(id,i>0,i<order.length-1,1,false);
+            tick(ms/1000,90,false,false,id);
+          },
           level(id,volume,distance,first){
             calls.push(['level',id,volume,distance,first]);
             levelChanged(id,volume,Math.round(Math.min(100,Math.max(0,50+distance*100/.6))));
@@ -41,6 +52,7 @@ with sync_playwright() as p:
           },
           control(key,val){
             calls.push([key,val]);
+            if(key==='move')this.track(order[order.indexOf(current.id)+val],0);
             if(key==='aspect')displayChanged(current.id,val,rotationLocked,100,val===1,false);
             if(key==='resetZoom')displayChanged(current.id,displayMode,rotationLocked,100,false,false);
             if(key==='rotation')displayChanged(current.id,displayMode,!!val,100,false,false);
@@ -62,6 +74,8 @@ with sync_playwright() as p:
     loc('[data-folder="Movies/"]').tap()
     expect(loc(".card")).to_have_count(3)
     loc('.card[data-id="2"] .entry').tap()
+    assert page.evaluate("order") == ["1","2","3"]
+    assert not page.evaluate("resumeBanner")
     expect(loc(".top b")).to_have_text("Trip 2.mp4")
     expect(loc("#controls [data-action=rewind],#controls [data-action=forward]")).to_have_count(0)
     for w, h in [(320, 580), (360, 740), (412, 840), (599, 320), (600, 300), (657, 416), (790, 360), (1280, 720)]:
@@ -70,7 +84,8 @@ with sync_playwright() as p:
             const box=s=>document.querySelector(s).getBoundingClientRect();
             const prev=box('[data-action=previous-video]'), play=box('#toggle');
             const next=box('[data-action=next-video]'), pip=box('#pip');
-            return Math.abs(play.x+play.width/2-innerWidth/2)<1 && play.top>=box('#seek').bottom
+            return box('#playOptions').width>0 && box('#clock').right<=box('.strip').left
+              && Math.abs(play.x+play.width/2-innerWidth/2)<1 && play.top>=box('#seek').bottom
               && box('#touchLock').right<=prev.left && prev.right<=play.left && play.right<=next.left && next.right<=pip.left
               && (innerWidth<600 || box('#touchLock').right<=box('#clock').left)
               && (innerWidth<600 || (next.right<=box('.strip').left
@@ -91,6 +106,11 @@ with sync_playwright() as p:
     page.evaluate("reveal()")
     press("captions")
     assert command() == ["captions", 0]
+    press("options")
+    assert command() == ["options", 0]
+    page.evaluate("nativeOptions('2',true,true,1.5,true)")
+    expect(loc('#speed')).to_have_text('1.5×')
+    expect(loc('#playOptions')).to_have_class('active')
     page.wait_for_function("captionMargin>0 && captionMargin<0.5")
     tap(319, 350)
     page.wait_for_function("current.position===30")
@@ -156,6 +176,7 @@ with sync_playwright() as p:
     expect(loc("#controls")).to_be_hidden()
     page.wait_for_function("captionMargin===0")
     page.evaluate("playerAction('captions')")
+    page.evaluate("playerAction('options')")
     assert command() == ["touchLock", 1]
     count = page.evaluate("calls.length")
     tap(35, 345)
@@ -235,7 +256,7 @@ with sync_playwright() as p:
     expect(loc(".top b")).to_have_text("Trip 3.mp4")
     expect(loc('[data-action="next-video"]')).to_be_disabled()
     page.evaluate("tick(45,90,true,false,'2')")
-    assert page.evaluate("current.position") == 20
+    assert page.evaluate("current.position") == 0
     press("previous-video")
     assert command() == ["play", "2", 0]
     press("previous-video")
@@ -258,6 +279,9 @@ with sync_playwright() as p:
     press("exit")
     page.wait_for_timeout(360)
     assert command() == ["stop", 0]
+    page.evaluate("navigate(1)")
+    loc("#hero [data-action=play]").tap()
+    assert page.evaluate("resumeBanner")
     assert not errors, errors
     browser.close()
 server.shutdown()

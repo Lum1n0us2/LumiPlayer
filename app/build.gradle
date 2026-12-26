@@ -11,8 +11,8 @@ android {
         applicationId 'kr.lumi.player'
         minSdk 26
         targetSdk 35
-        versionCode 10
-        versionName "0.0.10"
+        versionCode 11
+        versionName "0.0.11"
     }
     sourceSets.main.assets.srcDirs = ['../web']
     androidResources { ignoreAssetsPattern = 'demo:!.git:!.svn:.*:!CVS:!thumbs.db:!picasa.ini:!*~' }

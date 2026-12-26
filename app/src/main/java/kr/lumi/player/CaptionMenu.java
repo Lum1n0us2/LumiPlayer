@@ -1,17 +1,10 @@
 package kr.lumi.player;
 
 import android.app.AlertDialog;
-import android.app.Dialog;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -26,37 +19,16 @@ import java.util.function.IntConsumer;
 
 /** The same resizable, scrollable Android sheet is opened from both player UIs. */
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
-final class CaptionMenu {
-    private static final int INK=0xfff4f6fc,HINT=0xffabb5c6,ACCENT=0xff90bfff,PANEL=0xff191e28,CHIP=0xff2a3140;
+final class CaptionMenu extends PlayerSheet {
     private final CaptionSession session;
-    private final MainActivity owner;
-    private final Dialog dialog;
-    private final LinearLayout content;
     private final TextView textTrack,audioTrack,sync;
     private final TextView[] edges=new TextView[CaptionSession.EDGES.length];
     private final View[] colors=new View[CaptionSession.COLORS.length];
     private final SubtitleView sample;
-    private AlertDialog picker;
 
     CaptionMenu(CaptionSession s) {
+        super(s.owner,"자막 및 오디오",664);
         session=s;
-        owner=s.owner;
-        dialog=new Dialog(owner,android.R.style.Theme_Material_Dialog_NoActionBar);
-        LinearLayout panel=column();
-        panel.setBackground(shape(PANEL,20));
-        LinearLayout header=row();
-        header.setPadding(dp(20),dp(6),dp(8),dp(6));
-        TextView heading=label("자막 및 오디오",19,INK);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        fill(header,heading,48);
-        header.addView(action("완료",this::dismiss),dp(64),dp(48));
-        panel.addView(header,-1,-2);
-        panel.addView(divider(),-1,dp(1));
-        ScrollView scroll=new ScrollView(owner);
-        content=column();
-        content.setPadding(dp(20),dp(8),dp(20),dp(18));
-        scroll.addView(content);
-        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         textTrack=trackRow("자막",C.TRACK_TYPE_TEXT);
         TextView file=action("외부 자막 열기",()->{dismiss();owner.pickCaption();});
         file.setBackground(shape(CHIP,10));
@@ -119,31 +91,6 @@ final class CaptionMenu {
         content.addView(border);
         refresh();
         stylePreview();
-        dialog.setContentView(panel);
-    }
-    void show(Runnable onDismiss) {
-        dialog.show();
-        Window window=dialog.getWindow();
-        if(window==null)return;
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.setDimAmount(.36f);
-        window.setGravity(Gravity.CENTER);
-        View parent=owner.getWindow().getDecorView();
-        // Recalculate when the active video rotates or the app enters split screen.
-        View.OnLayoutChangeListener resize=(v,l,t,r,b,ol,ot,or,ob)->{
-            if(r-l!=or-ol || b-t!=ob-ot)fit(window,v);
-        };
-        parent.addOnLayoutChangeListener(resize);
-        dialog.setOnDismissListener(d->{parent.removeOnLayoutChangeListener(resize);onDismiss.run();});
-        fit(window,parent);
-    }
-    private void fit(Window window,View root) {
-        window.setLayout(Math.min(dp(460),root.getWidth()-dp(24)),Math.min(dp(664),root.getHeight()-dp(44)));
-    }
-
-    void dismiss() {
-        if(picker!=null)picker.dismiss();
-        dialog.dismiss();
     }
     void refresh() {
         updateTrack(textTrack,C.TRACK_TYPE_TEXT);
@@ -228,44 +175,5 @@ final class CaptionMenu {
             @Override public void onStopTrackingTouch(SeekBar view) {}
         });
         content.addView(line);
-    }
-    private int dp(int n) {return Math.round(n*owner.getResources().getDisplayMetrics().density);}
-    private LinearLayout column() {
-        LinearLayout result=new LinearLayout(owner);
-        result.setOrientation(LinearLayout.VERTICAL);
-        return result;
-    }
-    private LinearLayout row() {
-        LinearLayout result=new LinearLayout(owner);
-        result.setGravity(Gravity.CENTER_VERTICAL);
-        return result;
-    }
-    private void fill(LinearLayout row,View v,int h) {row.addView(v,new LinearLayout.LayoutParams(0,dp(h),1));}
-    private void equal(LinearLayout row,View v) {
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1);
-        lp.setMargins(dp(2),0,dp(2),0);
-        row.addView(v,lp);
-    }
-    private TextView label(String text,int size,int color) {
-        TextView v=new TextView(owner);
-        v.setText(text);v.setTextColor(color);v.setTextSize(size);
-        v.setGravity(Gravity.CENTER_VERTICAL);
-        return v;
-    }
-    private TextView action(String text,Runnable pressed) {
-        TextView v=label(text,14,ACCENT);
-        v.setGravity(Gravity.CENTER);v.setFocusable(true);
-        v.setOnClickListener(button->pressed.run());
-        return v;
-    }
-    private View divider() {
-        View line=new View(owner);
-        line.setBackgroundColor(0xff343e4f);
-        return line;
-    }
-    private GradientDrawable shape(int color,int radius) {
-        GradientDrawable box=new GradientDrawable();
-        box.setCornerRadius(dp(radius));box.setColor(color);
-        return box;
     }
 }

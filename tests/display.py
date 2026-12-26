@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
 
     def open_paused(name):
         loc(".entry").filter(has_text=name).first.tap()
+        if loc("[data-action=continue]").is_visible():
+            press("continue")
         page.wait_for_function("video.currentTime>0 && !paused && video.readyState>=2")
         press("toggle")
         page.wait_for_function("video.paused && paused")
@@ -127,6 +129,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     frame(720, 405)
     press("exit")
     open_paused("tall")
+    assert page.evaluate("video.playbackRate") == 1
     assert page.evaluate("brightness===1 && !video.style.filter && !touchLocked")
     frame(202.5, 360)
     page.set_viewport_size({"width": 360, "height": 720})
@@ -140,6 +143,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     page.reload()
     loc("#file").set_input_files(clips)
     open_paused("wide")
+    assert page.evaluate("video.playbackRate") == 1.25
     expect(loc("#aspect")).to_contain_text("채움")
     frame(1280, 720)
     press("exit")
@@ -152,8 +156,30 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     press("confirm")
     page.evaluate("back();back()")
     open_paused("wide")
+    assert page.evaluate("video.playbackRate") == 1
     frame(360, 202.5)
+    press("exit")
+    # End a real file and check the next file starts at its beginning.
+    page.evaluate("playVideo(visibleFiles[0],true,0)")
+    page.wait_for_function("video.currentTime>0 && video.readyState>=2")
+    page.evaluate("seekTo(video.duration-.35)")
+    page.wait_for_function("index===1 && current.id===playlist[1] && !paused && video.currentTime>0 && video.currentTime<3")
+    press("exit")
+    press("settings")
+    press("general")
+    loc("#autoResume").check()
+    loc("#autoNext").uncheck()
+    page.evaluate("back();back();playVideo(visibleFiles[0],true,0)")
+    page.wait_for_function("video.currentTime>0 && video.readyState>=2")
+    page.evaluate("seekTo(video.duration-.35)")
+    page.wait_for_function("video.ended && paused && current.position===0")
+    assert page.evaluate("index===0 && current.id===playlist[0]")
+    page.evaluate("seekTo(6)")
+    press("exit")
+    loc(".card .entry").first.tap()
+    page.wait_for_function("!paused && video.currentTime>=6")
+    expect(loc("#shade")).to_be_hidden()
     assert not errors, errors
     browser.close()
 server.shutdown()
-print("Speed restores, levels, touch lock, display modes, pinch, pan and per-video settings passed.")
+print("Speed, gestures, display modes, auto resume and continuous playback passed.")

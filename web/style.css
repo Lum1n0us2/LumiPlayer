@@ -127,6 +127,17 @@ video{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);object-f
 #touchLock{grid-area:2/1;justify-self:start}
 #clock{grid-area:2/1;font-size:14px;margin-left:52px;white-space:nowrap}
 .strip{grid-area:2/3;justify-self:end;margin-right:46px}
+#playOptions.active{color:#9bc9ff}
+@media(min-width:600px) and (max-width:699px){
+  .native #controls .strip button{min-width:38px}
+  .native #controls #speed{font-size:13px;min-width:44px}
+  .native .transport{gap:8px}
+}
+@media(max-width:379px){
+  .native #controls .strip button{min-width:40px}
+  .native #controls #speed{font-size:13px;min-width:44px}
+  .native #controls #clock{font-size:12px;margin-left:2px}
+}
 #pip{grid-area:2/3;justify-self:end}
 #pip svg{width:24px;height:24px}
 #controls #expand[aria-pressed=true]{color:white}

@@ -56,6 +56,14 @@
         테마<small id="currentTheme"></small><i data-icon="ChevronRight"></i>
       </button>
       <label class="setting">
+        <span>자동 이어보기<small>재생 위치를 묻지 않고 마지막으로 본 곳부터 재생합니다.</small></span>
+        <input type="checkbox" id="autoResume" aria-label="자동 이어보기">
+      </label>
+      <label class="setting">
+        <span>다음 영상 자동 재생<small>영상이 끝나면 목록의 다음 영상을 재생합니다.</small></span>
+        <input type="checkbox" id="autoNext" aria-label="다음 영상 자동 재생">
+      </label>
+      <label class="setting">
         <span>백그라운드 오디오 재생<small>다른 앱을 사용하거나 화면을 꺼도 소리만 계속 재생합니다.</small></span>
         <input type="checkbox" id="backgroundAudio" aria-label="백그라운드 오디오 재생">
       </label>
@@ -66,7 +74,7 @@
         <span>설정 초기화<small>모든 설정을 기본값으로 되돌립니다.</small></span>
       </button>
       <div class="setting" data-icon="Info">
-        <span>버전 기록<small>LumiPlayer 0.0.10 (v10)</small></span>
+        <span>버전 기록<small>LumiPlayer 0.0.11 (v11)</small></span>
       </div>
     </div>
     <div id="settingsCatalog" hidden>
@@ -102,6 +110,7 @@
 <button data-action="lock" id="touchLock" data-icon="Lock" aria-label="터치 잠금" title="터치 잠금"></button>
 <span id="clock"></span>
 <div class="strip">
+<button data-action="options" id="playOptions" data-icon="SlidersHorizontal" aria-label="재생 옵션" title="재생 옵션" aria-haspopup="dialog" hidden></button>
 <button data-action="speed" id="speed" aria-label="재생 속도">1×</button>
 <button data-action="mute" id="mute" data-icon="Volume2" aria-label="음소거"></button>
 <button data-action="fullscreen" id="expand" data-icon="Maximize" aria-label="전체 화면"></button>

@@ -204,7 +204,9 @@ document.addEventListener('click',e=>{
     case 'grant': return android.grant();
     case 'refresh': return android.refresh();
     case 'prev': case 'next': hero+=a==='prev'?-1:1; return renderHero();
-    case 'play': return playVideo(v);
+    case 'play': return playVideo(v,!!b.closest('#hero'));
+    case 'restart': return playVideo(v,true,0);
+    case 'continue': return playVideo(v,true);
     case 'grid': case 'list': prefs.list=list=a==='list'; break;
     case 'sort': return optionsPanel();
     case 'apply': applyOptions();break;

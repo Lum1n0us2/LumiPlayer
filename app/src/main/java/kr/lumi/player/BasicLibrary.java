@@ -268,11 +268,15 @@ final class BasicLibrary extends LinearLayout {
             addSetting("목록",null,"›",()->settingsPage(CATALOG));
         } else if(level==GENERAL) {
             addSetting("테마",null,THEMES[options.getInt("theme",0)]+"  ›",this::chooseTheme);
+            addCheck("자동 이어보기","재생 위치를 묻지 않고 마지막으로 본 곳부터 재생합니다.",
+                    "autoResume",options.getBoolean("autoResume",false));
+            addCheck("다음 영상 자동 재생","영상이 끝나면 목록의 다음 영상을 재생합니다.",
+                    "autoNext",options.getBoolean("autoNext",true));
             addCheck("백그라운드 오디오 재생","다른 앱을 사용하거나 화면을 꺼도 소리만 계속 재생합니다.",
                     "backgroundAudio",options.getBoolean("backgroundAudio",false));
             addSetting("사용 기록 삭제","재생 및 검색 기록을 포함한 사용 기록을 삭제합니다.",null,()->confirm(true));
             addSetting("설정 초기화","모든 설정을 기본값으로 되돌립니다.",null,()->confirm(false));
-            addSetting("버전 기록","LumiPlayer 0.0.10 (v10)",null,null);
+            addSetting("버전 기록","LumiPlayer 0.0.11 (v11)",null,null);
         } else {
             boolean respect=options.getBoolean("nomedia",true),hidden=options.getBoolean("showHidden",false);
             addCheck(".nomedia 인식","폴더 또는 상위 폴더에 .nomedia 파일이 있으면 목록에서 제외합니다.","nomedia",respect);
@@ -364,8 +368,8 @@ final class BasicLibrary extends LinearLayout {
 
     private void confirm(boolean clear) {
         dialog().setTitle(clear?"사용 기록을 삭제할까요?":"설정을 초기화할까요?")
-                .setMessage(clear?"재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기는 유지됩니다.":
-                        "영상별 화면 비율, 테마, 백그라운드 오디오, 목록과 정렬 설정을 초기화합니다. 사용 기록과 즐겨찾기는 유지됩니다.")
+                .setMessage(clear?"재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기, 북마크는 유지됩니다.":
+                        "재생 속도, 화면 비율, 자막, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록과 즐겨찾기, 북마크는 유지됩니다.")
                 .setNegativeButton("취소",null).setPositiveButton(clear?"기록 삭제":"초기화",(d,i)->{
                     updateOptions(options,clear);
                     // Apply the change to the bundled UI if the device upgrades WebView later.
@@ -387,7 +391,8 @@ final class BasicLibrary extends LinearLayout {
                 if(key.startsWith("seen:") || key.startsWith("status:") || key.startsWith("position:"))edit.remove(key);
         } else {
             for(String key:options.getAll().keySet())
-                if(key.startsWith("aspect:") || key.startsWith("caption:"))edit.remove(key);
+                if(key.startsWith("aspect:") || key.startsWith("caption:") || key.startsWith("speed:"))edit.remove(key);
+            edit.remove("autoResume").remove("autoNext");
             edit.remove("sort").remove("ascending").remove("theme").remove("showHidden").remove("nomedia").remove("backgroundAudio");
         }
         edit.apply();

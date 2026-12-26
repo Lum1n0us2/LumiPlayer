@@ -6,6 +6,8 @@ function refreshSettings() {
   $('#currentTheme').textContent=themeNames[theme];
   $('[data-action=choose-theme] svg').outerHTML=icon(themeIcons[theme]);
   $('#backgroundAudio').checked=!!prefs.backgroundAudio;
+  $('#autoResume').checked=!!prefs.autoResume;
+  $('#autoNext').checked=prefs.autoNext!==false;
   $('#nomedia').checked=prefs.nomedia!==false;
   $('#showHidden').checked=!!prefs.showHidden;
   if(section==='catalog' && android?.linkedFolders) {
@@ -17,12 +19,13 @@ function refreshSettings() {
 }
 function saveSettings() {
   localStorage.setItem('preferences',JSON.stringify(prefs));
-  android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden,!!prefs.backgroundAudio);
+  android?.saveSettings?.(prefs.theme||0,prefs.nomedia!==false,!!prefs.showHidden,!!prefs.backgroundAudio,
+    !!prefs.autoResume,prefs.autoNext!==false);
   refreshSettings();
   checkFolder();
   render();
 }
-for(const key of ['nomedia','showHidden','backgroundAudio']) {
+for(const key of ['nomedia','showHidden','backgroundAudio','autoResume','autoNext']) {
   $('#'+key).onchange=e=>{prefs[key]=e.target.checked;saveSettings()};
 }
 function chooseTheme() {
@@ -60,8 +63,8 @@ function closeSettings() {
 function confirmSettings(option) {
   const clear=option==='clear';
   dialog(clear?'사용 기록을 삭제할까요?':'설정을 초기화할까요?',
-    `<p>${clear?'재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기는 유지됩니다.':
-    '영상별 화면 비율, 테마, 백그라운드 오디오, 목록과 정렬 설정을 기본값으로 되돌립니다. 사용 기록과 즐겨찾기는 유지됩니다.'}</p>
+    `<p>${clear?'재생 위치와 재생 및 검색 기록을 삭제합니다. 동영상과 즐겨찾기, 북마크는 유지됩니다.':
+    '재생 속도, 화면 비율, 자막, 테마, 재생 및 목록 설정을 초기화합니다. 사용 기록과 즐겨찾기, 북마크는 유지됩니다.'}</p>
     <div class="confirm"><button data-action="close">취소</button>
     <button class="primary" data-action="confirm" data-option="${option}">${clear?'기록 삭제':'초기화'}</button></div>`);
 }
@@ -176,8 +179,11 @@ function discardDeleted(key) {
 }
 function discardState(ids) {
   for(const id of ids)delete state[id];
-  if(prefs.videoModes){
-    for(const id of ids)delete prefs.videoModes[id];
+  if(prefs.videoModes || prefs.speeds){
+    for(const id of ids){
+      delete prefs.videoModes?.[id];
+      delete prefs.speeds?.[id];
+    }
     localStorage.setItem('preferences',JSON.stringify(prefs));
   }
   localStorage.setItem('video-state',JSON.stringify(state));

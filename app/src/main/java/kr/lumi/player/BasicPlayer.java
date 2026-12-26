@@ -15,34 +15,30 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
-import java.util.List;
-
 /** Playback controls for devices using the native library instead of WebView. */
 @android.annotation.SuppressLint("ViewConstructor")
 final class BasicPlayer extends FrameLayout {
     private static final String[] MODES={"화면 맞춤","화면 채우기","원본 크기","화면 비율 강제 맞춤"};
     private static final String[] SHORT_MODES={"맞춤","채움","원본","늘림"};
     private final MainActivity owner;
-    private final List<String> order;
     private final LinearLayout top,bottom;
     private final TextView title,clock,preview,aspect,resetZoom,unlock;
-    private final ImageButton previous,toggle,next,back,expand,rotation;
+    private final ImageButton previous,toggle,next,back,expand,rotation,options;
     private boolean fullscreen,locked,pinch,panning;
     private int mode;
     private float centerX,centerY,span;
     private final SeekBar bar;
     private final GestureDetector detector;
-    private int index,origin,target,position,duration;
+    private int origin,target,position,duration;
     private boolean playing,tracking,scrubbing,vertical;
     private boolean touchLocked,holding,panStarted;
     private final Runnable hide=()->showBars(false);
     private final Runnable hidePreview=this::clearPreview;
     private final Runnable hideUnlock=this::concealUnlock;
 
-    BasicPlayer(MainActivity owner,List<String> order) {
+    BasicPlayer(MainActivity owner) {
         super(owner);
         this.owner=owner;
-        this.order=order;
         setClickable(true);
         setMotionEventSplittingEnabled(false);
         setContentDescription("재생 조작 버튼 표시 또는 숨기기");
@@ -85,10 +81,12 @@ final class BasicPlayer extends FrameLayout {
         bottom.setPadding(dp(8),dp(8),dp(8),dp(10));
         bottom.setBackgroundColor(0xc20d1016);
         clock=label(14);
-        clock.setPadding(dp(12),0,dp(12),0);
+        clock.setPadding(dp(8),0,dp(4),0);
         LinearLayout info=new LinearLayout(owner);
         info.setGravity(Gravity.CENTER_VERTICAL);
         info.addView(clock,new LinearLayout.LayoutParams(0,-2,1));
+        options=button("재생 옵션",R.drawable.playback_options,()->owner.command("options",0));
+        info.addView(options,dp(48),dp(44));
         expand=button("전체 화면",R.drawable.fullscreen,()->owner.command("fullscreen",fullscreen?0:1));
         info.addView(button("자막 및 오디오",R.drawable.captions,()->owner.command("captions",0)),dp(48),dp(44));
         info.addView(expand,dp(48),dp(44));
@@ -114,9 +112,9 @@ final class BasicPlayer extends FrameLayout {
         FrameLayout row=new FrameLayout(owner);
         LinearLayout center=new LinearLayout(owner);
         center.setGravity(Gravity.CENTER);
-        previous=button("이전 영상",android.R.drawable.ic_media_previous,()->move(-1));
+        previous=button("이전 영상",android.R.drawable.ic_media_previous,()->owner.command("move",-1));
         toggle=button("재생",android.R.drawable.ic_media_play,this::togglePlayback);
-        next=button("다음 영상",android.R.drawable.ic_media_next,()->move(1));
+        next=button("다음 영상",android.R.drawable.ic_media_next,()->owner.command("move",1));
         GradientDrawable circle=new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(0xff0066ff);
@@ -181,22 +179,20 @@ final class BasicPlayer extends FrameLayout {
         back.setContentDescription(value?"전체 화면 종료":"목록으로 돌아가기");
         reveal();
     }
-    void track(String id,String name) {
+    void track(String name) {
         cancelInput();
-        index=order.indexOf(id);
         title.setText(name);
-        previous.setEnabled(index>0);
-        next.setEnabled(index+1<order.size());
-        previous.setAlpha(previous.isEnabled()?1f:.35f);
-        next.setAlpha(next.isEnabled()?1f:.35f);
         clearPreview();
         tracking=scrubbing=panning=pinch=false;
         sync(false,0,0);
         reveal();
     }
-    private void move(int direction) {
-        int i=index+direction;
-        if(i>=0 && i<order.size())owner.startVideo(order.get(i),0);
+    void options(boolean hasPrevious,boolean hasNext,boolean active) {
+        previous.setEnabled(hasPrevious);
+        next.setEnabled(hasNext);
+        previous.setAlpha(hasPrevious?1f:.35f);
+        next.setAlpha(hasNext?1f:.35f);
+        options.setColorFilter(active?0xff9bc9ff:Color.WHITE);
     }
     private void togglePlayback() {
         owner.command(playing?"pause":"resume",0);
@@ -240,7 +236,7 @@ final class BasicPlayer extends FrameLayout {
     }
     void reveal() {showBars(true);}
     void captionInset() {
-        owner.captionInset(bottom.getVisibility()==VISIBLE && getHeight()>0?(double)bottom.getHeight()/getHeight():0);
+        owner.captionInset(isShown() && bottom.getVisibility()==VISIBLE && getHeight()>0?(double)bottom.getHeight()/getHeight():0);
     }
     private void showBars(boolean show) {
         removeCallbacks(hide);

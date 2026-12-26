@@ -8,6 +8,7 @@ let playlist=[], index=-1, gesture=null, pendingTap=null, feedbackTimer;
 const pointers=new Map();
 let pinch=null;
 $('#captions').hidden=!android;
+$('#playOptions').hidden=!android;
 // The native subtitle layer stays above the video and below these transparent controls.
 function captionInset() {
   if(!current || !android?.inset || !player.clientHeight)return;
@@ -89,8 +90,10 @@ function endHold(){
 function syncButtons() {
   $('#toggle').innerHTML=icon(paused?'Play':'Pause',28,true);
   $('#toggle').ariaLabel=paused?'재생':'일시 정지';
-  $('[data-action=previous-video]').disabled=index<=0;
-  $('[data-action=next-video]').disabled=index>=playlist.length-1;
+  if(!android){
+    $('[data-action=previous-video]').disabled=index<=0;
+    $('[data-action=next-video]').disabled=index>=playlist.length-1;
+  }
   $('#mute').innerHTML=icon(muted?'VolumeX':'Volume2');
   $('#mute').ariaLabel=muted?'음소거 해제':'음소거';
   $('#speed').textContent=speed+'×';
@@ -118,28 +121,56 @@ function tick(position,duration,stopped,ended=false,id) {
   }
   if(paused!==stopped){paused=stopped;syncButtons();reveal()}
 }
-function playVideo(v) {
+function playVideo(v,resume=false,position=v?.position||0) {
   if(!v)return;
   // Freeze the order before play date, progress or favorites can change it.
   const files=visibleFiles.includes(v)?visibleFiles:videos.filter(listed).sort(compare);
   playlist=files.map(item=>item.id);
   if(!playlist.includes(v.id))playlist=[v.id];
-  speed=1;muted=false;full=rotationLocked=false;
-  openTrack(playlist.indexOf(v.id));
+  if(android)return android.play(v.id,Math.round(position*1000),JSON.stringify(playlist),resume);
+  if(!resume && !prefs.autoResume && position>=1) {
+    return dialog('이어서 재생할까요?',`<p>${escapeHtml(v.name)}<br>${time(position)}에서 멈췄습니다.</p>
+      <div class="confirm" data-id="${escapeHtml(v.id)}"><button data-action="restart">처음부터</button>
+      <button class="primary" data-action="continue">이어보기</button></div>`);
+  }
+  muted=false;
+  openTrack(playlist.indexOf(v.id),position);
 }
-function openTrack(next) {
-  const v=byId(playlist[next]);
-  if(!v)return;
+// Android owns the playlist so advancing also works while WebView is hidden.
+function nativeTrack(id,ms,silent) {
+  const v=byId(id);
+  if(!android || !v)return;
+  muted=silent;
+  displayTrack(v,ms/1000);
+}
+function nativeOptions(id,prev,next,rate,active) {
+  if(!android || current?.id!==id)return;
+  $('[data-action=previous-video]').disabled=!prev;
+  $('[data-action=next-video]').disabled=!next;
+  $('#playOptions').classList.toggle('active',active);
+  speed=rate;
+  syncButtons();
+}
+function displayTrack(v,position) {
   cancelGesture();
   if(current)save(current);
-  index=next;current=v;v.seen=Date.now();
+  else full=rotationLocked=false;
+  current=v;v.seen=Date.now();v.position=position;
+  delete v.lastSave;
   paused=true;
   document.body.classList.add('playing');
   player.hidden=false;
   openDisplay(v.id);
   $('.top b').textContent=v.name;
   updateClock(v.position||0);syncButtons();reveal();
-  if(android)return android.play(v.id,Math.round((v.position||0)*1000));
+}
+function openTrack(next,position=0) {
+  const v=byId(playlist[next]);
+  if(!v)return;
+  index=next;
+  displayTrack(v,position);
+  speed=prefs.speeds?.[v.id]||1;
+  syncButtons();
   video.src=v.src;
   video.muted=muted;
   video.playbackRate=speed;
@@ -180,8 +211,11 @@ function playerAction(action) {
   if(touchLocked)return;
   if(action==='lock')return setTouchLock(true);
   if(action==='exit')return back();
-  if(action==='previous-video')return openTrack(index-1);
-  if(action==='next-video')return openTrack(index+1);
+  if(action==='previous-video' || action==='next-video') {
+    const direction=action==='previous-video'?-1:1;
+    return android?android.control('move',direction):openTrack(index+direction);
+  }
+  if(action==='options')return android?.control('options',0);
   if(action==='pip')return pictureInPicture();
   if(action==='captions')return android?.control('captions',0);
   if(action==='aspect')return changeAspect();
@@ -208,7 +242,13 @@ function playerAction(action) {
   if(action==='speed'){
     const choices=[0.5,0.75,1,1.25,1.5,2];
     speed=choices[(choices.indexOf(speed)+1)%choices.length];
-    if(android) android.control('speed',speed); else video.playbackRate=speed;
+    if(android)android.control('speed',speed);
+    else {
+      video.playbackRate=speed;
+      prefs.speeds??={};
+      prefs.speeds[current.id]=speed;
+      localStorage.setItem('preferences',JSON.stringify(prefs));
+    }
   }
   syncButtons();reveal();
 }
@@ -400,6 +440,9 @@ document.addEventListener('visibilitychange',()=>{
 for(const e of ['timeupdate','play','pause','ended','loadedmetadata']){
   video.addEventListener(e,()=>tick(video.currentTime,video.duration,video.paused,video.ended));
 }
+video.addEventListener('ended',()=>{
+  if(!android && current && prefs.autoNext!==false)openTrack(index+1);
+});
 document.onkeydown=e=>{
   if(e.key==='Escape')return back();
   if(touchLocked){

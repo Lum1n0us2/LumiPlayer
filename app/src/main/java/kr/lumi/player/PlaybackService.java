@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -16,12 +17,12 @@ import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
-import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.widget.Toast;
 
 import androidx.media3.common.C;
@@ -32,11 +33,17 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.ExoTimeoutException;
+import androidx.media3.exoplayer.PlayerMessage;
+
+import java.util.List;
 
 /** One player for the activity and audio-only playback. All callbacks run on the main thread. */
+@androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public final class PlaybackService extends Service {
     interface Listener {
+        void track(VideoLibrary.Target item,int start);
         void changed();
+        void timerExpired();
         void close(boolean failed);
     }
     final class LocalBinder extends Binder {
@@ -59,12 +66,24 @@ public final class PlaybackService extends Service {
     private CaptionRenderers renderers;
     private MediaSession session;
     private Listener listener;
+    private SharedPreferences options;
+    private VideoLibrary library;
+    private PlaybackQueue queue;
+    private int startPosition;
+    private int pointA=-1,pointB=-1;
+    private PlayerMessage atB;
+    private long sleepAt;
+    private final Runnable sleep=this::checkTimer;
     private String id,title;
     private boolean prepared,ended,foreground,hasAudio,background,muted,focused;
     private boolean startWhenReady;
     private float speed=1f,appliedSpeed=1f;
     private boolean boosting;
 
+    @Override public void onCreate() {
+        super.onCreate();
+        options=getSharedPreferences("basicLibrary",MODE_PRIVATE);
+    }
     @Override public IBinder onBind(Intent intent) {return new LocalBinder();}
     void observe(Listener callback) {listener=callback;}
     String id() {return id;}
@@ -75,16 +94,18 @@ public final class PlaybackService extends Service {
     int duration() {return prepared?(int)Math.max(0,player.getDuration()):0;}
     int position() {return prepared?(int)Math.max(0,player.getCurrentPosition()):0;}
     ExoPlayer output() {return player;}
+    float speed() {return speed;}
+    boolean muted() {return muted;}
+    int mode() {return queue.mode();}
+    boolean canMove(int direction) {return queue.canMove(direction);}
+    void mode(int next) {queue.mode(next);changed();}
 
-    @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
-    void open(String key,Uri uri,String name,int start,boolean audio,boolean silent,float rate) {
+    void open(VideoLibrary source,List<String> order,String key,int start) {
         release();
-        id=key;
-        title=name;
-        background=audio;
-        muted=silent;
-        speed=rate;
-        startWhenReady=true;
+        library=source;
+        queue=new PlaybackQueue(order,key,options.getBoolean("autoNext",true));
+        background=options.getBoolean("backgroundAudio",false);
+        muted=false;
         try {
             renderers=new CaptionRenderers(this);
             ExoPlayer mp=new ExoPlayer.Builder(this,renderers).build();
@@ -92,9 +113,6 @@ public final class PlaybackService extends Service {
             // The service owns audio focus, including mute and headphone disconnects.
             mp.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),false);
-            mp.setTrackSelectionParameters(mp.getTrackSelectionParameters().buildUpon()
-                    .setPreferredTextLanguage("ko").setSelectUndeterminedTextLanguage(true).build());
-            mp.setVolume(muted?0:1);
             mp.addListener(new Player.Listener() {
                 @Override public void onVideoSizeChanged(VideoSize size) {
                     if(mp==player && listener!=null)listener.changed();
@@ -107,15 +125,18 @@ public final class PlaybackService extends Service {
                     if(state==Player.STATE_READY && !prepared) {
                         prepared=true;
                         renderers.durationUs=duration()*1000L;
-                        if(start>0 && start<duration())mp.seekTo(start);
+                        if(startPosition>0 && startPosition<duration())mp.seekTo(startPosition);
+                        if(foreground) {
+                            if(hasAudio)updateMetadata();
+                            else leaveForeground();
+                        }
                         if(startWhenReady)play();else changed();
                     } else if(state==Player.STATE_ENDED && !ended) {
-                        boosting=false;
-                        ended=true;
-                        mp.pause();
-                        abandonFocus();
-                        changed();
-                        leaveForeground();
+                        // Finish dispatching the old item's callbacks before changing tracks.
+                        main.post(()->{
+                            if(mp==player && !ended && mp.getPlaybackState()==Player.STATE_ENDED)
+                                finishTrack();
+                        });
                     }
                 }
                 @Override public void onPlayerError(PlaybackException error) {
@@ -135,9 +156,105 @@ public final class PlaybackService extends Service {
                     });
                 }
             });
-            mp.setMediaItem(MediaItem.fromUri(uri));
-            mp.prepare();
+            load(start);
         } catch(RuntimeException e) {close(true);}
+    }
+
+    private void load(int start) {
+        String next=queue.current();
+        VideoLibrary.Target item=library.target(next);
+        if(item==null || item.uri==null) {close(true);return;}
+        clearLoop();
+        id=next;
+        title=item.name;
+        speed=options.getFloat("speed:"+id,1f);
+        prepared=ended=boosting=hasAudio=false;
+        startWhenReady=true;
+        startPosition=start;
+        player.pause();
+        renderers.durationUs=renderers.delayUs=0;
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT,false)
+                .setPreferredTextLanguage("ko").setSelectUndeterminedTextLanguage(true).build());
+        player.setMediaItem(MediaItem.fromUri(item.uri));
+        if(listener!=null)listener.track(item,start);
+        player.prepare();
+    }
+
+    private void savePosition() {
+        if(prepared)options.edit().putInt("position:"+id,ended?0:position()).apply();
+    }
+
+    void move(int direction) {
+        if(queue==null || queue.move(direction)==null)return;
+        savePosition();
+        load(0);
+    }
+
+    private void finishTrack() {
+        boolean advance=player.getPlayWhenReady() && !checkTimer();
+        String next=advance && pointB<0?queue.afterEnd():null;
+        if(advance && (pointB>=0 || id.equals(next))) {
+            player.seekTo(pointB>=0?pointA:0);
+            return;
+        }
+        ended=true;
+        player.pause();
+        boosting=false;
+        savePosition();
+        changed();
+        if(next!=null)load(0);
+        else {
+            abandonFocus();
+            leaveForeground();
+        }
+    }
+
+    int pointA() {return pointA;}
+    int pointB() {return pointB;}
+    void clearLoop() {
+        if(atB!=null)atB.cancel();
+        atB=null;
+        pointA=pointB=-1;
+    }
+    boolean startLoop() {
+        if(!prepared || ended || duration()-position()<500)return false;
+        clearLoop();
+        pointA=position();
+        changed();
+        return true;
+    }
+    boolean endLoop() {
+        if(!prepared || pointA<0 || pointB>=0 || position()-pointA<500)return false;
+        pointB=position();
+        // Media time follows playback speed and buffering, including background playback.
+        PlayerMessage message=player.createMessage((type,payload)->{
+            if(payload==atB && playing() && position()>=pointB)player.seekTo(pointA);
+        });
+        atB=message;
+        message.setLooper(Looper.getMainLooper()).setPosition(pointB).setPayload(message)
+                .setDeleteAfterDelivery(false).send();
+        seek(pointA);
+        return true;
+    }
+
+    long sleepRemaining() {return Math.max(0,sleepAt-SystemClock.elapsedRealtime());}
+    void sleepTimer(int minutes) {
+        main.removeCallbacks(sleep);
+        sleepAt=minutes>0?SystemClock.elapsedRealtime()+minutes*60000L:0;
+        if(sleepAt!=0)main.postDelayed(sleep,sleepRemaining());
+        changed();
+    }
+    private boolean checkTimer() {
+        if(sleepAt==0)return false;
+        if(sleepRemaining()>0)return false;
+        main.removeCallbacks(sleep);
+        sleepAt=0;
+        pause();
+        savePosition();
+        leaveForeground();
+        if(listener!=null)listener.timerExpired();
+        return true;
     }
 
     void subtitleDelay(int milliseconds) {
@@ -151,8 +268,9 @@ public final class PlaybackService extends Service {
     }
 
     void play() {
-        if(!prepared)return;
-        if(ended)seek(0);
+        if(!prepared || checkTimer())return;
+        if(pointB>=0 && (ended || position()>=pointB))seek(pointA);
+        else if(ended)seek(0);
         if(background && hasAudio && !muted && !foreground)enterForeground();
         if(hasAudio && !muted && !requestFocus()) {
             Toast.makeText(this,"다른 앱에서 오디오를 사용 중입니다",Toast.LENGTH_SHORT).show();
@@ -167,12 +285,14 @@ public final class PlaybackService extends Service {
         startWhenReady=false;
         boosting=false;
         if(playing())player.pause();
+        savePosition();
         abandonFocus();
         changed();
     }
     void seek(int value) {
         if(!prepared)return;
         int target=Math.max(0,Math.min(value,duration()));
+        if(pointB>=0 && (target<pointA || target>=pointB))clearLoop();
         player.seekTo(target);
         ended=false;
         changed();
@@ -192,8 +312,10 @@ public final class PlaybackService extends Service {
         changed();
     }
     void setSpeed(float value) {
-        if(!boosting && playing() && !applySpeed(value))return;
+        if(!prepared || !Float.isFinite(value) || value<.5f || value>2f)return;
+        if(!boosting && !applySpeed(value))return;
         speed=value;
+        options.edit().putFloat("speed:"+id,speed).apply();
         changed();
     }
     boolean boost(boolean enable) {
@@ -266,6 +388,10 @@ public final class PlaybackService extends Service {
                 .addAction(new Notification.Action.Builder(R.drawable.stop,"재생 종료",transport(STOP)).build())
                 .build();
     }
+    private void updateMetadata() {
+        session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION,duration()).build());
+    }
     private void enterForeground() {
         if(foreground)return;
         NotificationChannel channel=new NotificationChannel(CHANNEL,"미디어 재생",NotificationManager.IMPORTANCE_LOW);
@@ -274,8 +400,7 @@ public final class PlaybackService extends Service {
         session=new MediaSession(this,"LumiPlayer");
         session.setSessionActivity(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE));
-        session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION,duration()).build());
+        updateMetadata();
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() {play();}
             @Override public void onPause() {pause();}
@@ -321,6 +446,12 @@ public final class PlaybackService extends Service {
         else release();
     }
     void release() {
+        savePosition();
+        clearLoop();
+        main.removeCallbacks(sleep);
+        sleepAt=0;
+        library=null;
+        queue=null;
         abandonFocus();
         leaveForeground();
         ExoPlayer old=player;
